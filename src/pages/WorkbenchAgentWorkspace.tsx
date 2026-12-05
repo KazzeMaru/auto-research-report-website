@@ -379,7 +379,7 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
     return () => controller.abort();
   }, [state.reader.jobId, renderedContext, props.available, params.legacyStudyId, props.deletedReports, revision, api, request, dispatch, showReadError]);
 
-  function pathForReader(patch: { jobId?: string; tab?: string; sectionId?: string }, close = false) {
+  const pathForReader = useCallback((patch: { jobId?: string; tab?: string; sectionId?: string }, close = false) => {
     const selected = current.current, route = parseAgentResearchParams(propsRef.current.researchSearch), query = new URLSearchParams();
     if (route.legacyConversationId && !selected.activeSessionId) query.set("conversation", route.legacyConversationId);
     else if (route.legacyStudyId && !selected.activeSessionId) query.set("study", route.legacyStudyId);
@@ -393,7 +393,7 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
       if (section) query.set("section", section);
     }
     return researchPath(query.toString());
-  }
+  }, []);
   function navigateContext(projectId: string | null, sessionId?: string) {
     const query = new URLSearchParams(); if (projectId) query.set("project", projectId); if (sessionId) query.set("session", sessionId);
     propsRef.current.onNavigate(researchPath(query.toString()));
@@ -404,7 +404,7 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
   function selectSession(item: AgentSession) {
     contextChange(); dispatch({ type: "SELECT_SESSION", projectId: item.studyId, sessionId: item.sessionId }); navigateContext(item.studyId, item.sessionId);
   }
-  function openReport(id: string, sectionId?: string) {
+  const openReport = useCallback((id: string, sectionId?: string) => {
     if (!validId(id) || (sectionId && !validSectionParam(sectionId)) || cleared.current) return;
     const selected = current.current;
     const jobId = selected.reader.projectJobs.find(job => job.id === id || job.reportId === id)?.id || id;
@@ -412,7 +412,7 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
     dispatch({ type: "READER", patch: { jobId, open: true, mobilePane: "reader", tab, sectionId: sectionId || undefined,
       ...(changed ? { job: undefined, error: undefined, loading: true, knownSections: [] } : {}) } });
     propsRef.current.onNavigate(pathForReader({ jobId, tab, sectionId: sectionId ?? "" }));
-  }
+  }, [dispatch, pathForReader]);
   function closeReader() {
     setDefaultReaderOpen(false);
     dispatch({ type: "READER", patch: { open: false, fullscreen: false, mobilePane: "chat" } });

@@ -17,10 +17,10 @@ function renderDirectory(topics: Topic[], schemaVersion: TopicIndex["schemaVersi
 }
 
 describe("technical topic directory", () => {
-  it("appends distributed parallel optimization after existing published topics without reordering them", () => {
+  it("appends PD disaggregation after existing published topics without reordering them", () => {
     const cards = renderDirectory(index.topics);
     const ids = index.topics.map(topic => topic.id);
-    expect(ids).toEqual(["aclgraph", "speculative-decoding", "distributed-inference-control-plane", "inference-diagnosis", "slo-inference-execution", "kv-quantization", "distributed-parallel-optimization"]);
+    expect(ids).toEqual(["aclgraph", "speculative-decoding", "distributed-inference-control-plane", "inference-diagnosis", "slo-inference-execution", "kv-quantization", "distributed-parallel-optimization", "pd-disaggregation"]);
     ids.forEach((id, position) => expect(cards[position]).toContain(`href="/topics/${id}"`));
     const parallelCard = cards.find(card => card.includes('href="/topics/distributed-parallel-optimization"'));
     expect(parallelCard).toContain("SGLang <strong>1</strong>");
@@ -37,6 +37,7 @@ describe("technical topic directory", () => {
       "/topics/speculative-decoding?view=analysis",
       "/topics/distributed-inference-control-plane?view=instances",
       "/topics/kv-quantization?view=analysis",
+      "/topics/pd-disaggregation?view=analysis",
       "/topics/pipeline-reordering?view=analysis",
     ];
     expect(cards).toHaveLength(index.topics.length + 1);
