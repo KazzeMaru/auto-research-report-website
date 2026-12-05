@@ -18,7 +18,7 @@ import {
 import { Link, NavLink, useLocation } from "react-router-dom";
 import type { Catalog } from "../pages/report-preview-data";
 import { workbenchEntry } from "../pages/workbench-api";
-import CommandSearchModal from "./CommandSearchModal";
+import DeferredCommandSearch from "./DeferredCommandSearch";
 import ResearchAssistant from "./ResearchAssistant";
 import "./shell.css";
 import WorkbenchAccount, { WorkbenchSessionNotice } from "./WorkbenchAccount";
@@ -338,7 +338,7 @@ export default function SiteLayout({
         </div>
       </footer>
 
-      <CommandSearchModal
+      <DeferredCommandSearch
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
         days={days}
