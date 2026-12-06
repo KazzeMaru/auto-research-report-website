@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import PublicContentSelection from "./PublicContentSelection";
-import { WorkbenchSessionProvider } from "./WorkbenchSession";
+import { WorkbenchSessionProvider, useWorkbenchSession, type WorkbenchSessionState } from "./WorkbenchSession";
 import WorkbenchSelectionAssistant from "../shell/WorkbenchSelectionAssistant";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -103,11 +103,19 @@ describe("Phase 2C live create_app HTTP/SSE full stack", () => {
     const pointer = kind === "daily" ? "/sections/0/blocks/0/parts" : "/sections/0/paragraphs/0";
     const block = kind === "daily" ? "普通段落" : "重复 重复";
     const anchor = encodePublicAnchor(pointer, 0, 2);
+    let sessionState: WorkbenchSessionState | null = null;
+    function ObserveSession() { sessionState = useWorkbenchSession(); return null; }
     render(<MemoryRouter initialEntries={[`/reports?selection=${encodeURIComponent(anchor)}`]}><WorkbenchSessionProvider>
+      <ObserveSession />
       <WorkbenchSelectionAssistant><PublicContentSelection source={source} blocks={new Map([[pointer, block]])}>
         <p data-report-pointer={pointer}>{block}</p>
       </PublicContentSelection></WorkbenchSelectionAssistant>
     </WorkbenchSessionProvider></MemoryRouter>);
+    // Login above sets the cookie; the mounted provider must still confirm its own session.
+    // Opening under the anonymous scope is correctly cleared when that identity changes.
+    await waitFor(() => expect(sessionState).toMatchObject({
+      checking: false, validating: false, checkError: "", session: { authenticated: true },
+    }));
     await screen.findByText("已定位到该版本的原文");
     fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
     fireEvent.click(screen.getByRole("button", { name: "放入 AI 助手" }));
@@ -321,8 +329,11 @@ describe("Phase 2C live create_app HTTP/SSE full stack", () => {
     expect(JSON.stringify(result.payload)).toContain('"scoreKind":"retrieval_relevance"'); expect(JSON.stringify(result.payload)).toContain(NESTED_TEXT);
     const request = jar.requests(new RegExp(`/turns/${created.turnId}/events$`))[0]; expect(request).toMatchObject({ status: 200, hasCookie: true, hasCsrf: true, accept: "text/event-stream", contentType: "text/event-stream; charset=utf-8" });
     const replay: AgentSSEEvent[] = []; const first = events[0].id;
+    const eventPath = new RegExp(`/turns/${created.turnId}/events$`);
+    // Automatic reconnects advance Last-Event-ID; assert the first explicit replay request.
+    const beforeReplay = jar.requests(eventPath).length;
     await stream.streamTurn(created.turnId, { lastEventId: first, onEvent: event => replay.push(event) }).done;
-    expect(replay[0].seq).toBeGreaterThan(events[0].seq); expect(jar.requests(/\/events$/).at(-1)?.lastEventId).toBe(first); expect(globalThis.EventSource).not.toHaveBeenCalled();
+    expect(replay[0].seq).toBeGreaterThan(events[0].seq); expect(jar.requests(eventPath)[beforeReplay]?.lastEventId).toBe(first); expect(globalThis.EventSource).not.toHaveBeenCalled();
   }, 15000);
   it.each(["decompose_report", "compare_reports"] as const)("executes the real read-only %s skill over live SSE without Track 1 charges", async skill => {
     const { agent, stream } = clients(); const before = await agent.getUsage();
