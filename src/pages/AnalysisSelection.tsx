@@ -1,3 +1,5 @@
+import PublicNotesDrawer from "./PublicNotesDrawer";
+import type { PublicSelection } from "./public-content-source";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import PublicContentSelection from "./PublicContentSelection";
 import { analysisPointer, projectAnalysis, type AnalysisText, type AnalysisSection } from "./analysis-text";
@@ -8,7 +10,11 @@ export function AnalysisSelection({ topic, sections, version = versions[topic], 
   topic: AnalysisTopic; sections: AnalysisSection[]; version?: string; children: ReactNode;
 }) {
   const blocks = useMemo(() => projectAnalysis(sections), [sections]);
-  return <PublicContentSelection source={{ kind: "topic", id: topic, version, surface: "analysis" }} blocks={blocks}>{children}</PublicContentSelection>;
+  const [selection,setSelection]=useState<PublicSelection|null>(null);
+  const [requested,setRequested]=useState<string[]|null>(null);
+  const source={kind:"topic" as const,id:topic,version,surface:"analysis" as const};
+  return <><PublicContentSelection source={source} blocks={blocks} onAddNote={setSelection} onOpenNotes={setRequested}>{children}</PublicContentSelection>
+    <PublicNotesDrawer key={version} source={source} selection={selection} onSelectionHandled={()=>setSelection(null)} requestedNotes={requested} onRequestedNotesHandled={()=>setRequested(null)} /></>;
 }
 
 export function PinnedAnalysis({ topic, version }: { topic: string; version: string }) {

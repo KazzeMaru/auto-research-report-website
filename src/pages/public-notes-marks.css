@@ -15,7 +15,10 @@
 
 .public-notes-highlight {
   position: absolute;
-  border-radius: 3px;
+  /* Older browsers retain an underline and note marker instead of tinting glyphs. */
+  box-sizing:border-box;
+  border-bottom:2px solid;
+  background:transparent;
   pointer-events: none;
 }
 
@@ -28,7 +31,7 @@
   width: 22px;
   height: 22px;
   padding: 0;
-  border: 2px solid #fff;
+  border: 2px solid var(--bg-surface, #fff);
   border-radius: 50%;
   color: #fff;
   font: inherit;
@@ -46,3 +49,5 @@
 @media (prefers-reduced-motion: reduce) {
   .public-notes-mark:hover { transform: none; }
 }
+
+.public-page-notes-root { position:relative; }

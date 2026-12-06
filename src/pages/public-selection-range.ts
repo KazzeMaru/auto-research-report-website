@@ -1,69 +1,73 @@
-import { codePointOffsetToUtf16Offset } from "./WorkbenchReportSelection";
-import type { PublicProjection, PublicSelection } from "./public-content-source";
-
-export interface PublicSelectionRange {
-  range: Range;
-  block: HTMLElement;
-}
-
-/** Text nodes of a report block, skipping overlay UI marked with data-selection-ignore. */
+import { domBoundary, paragraphRange, paragraphText } from "./public-selection-dom";
+import { selectionKeys, type PublicProjection, type PublicSelection } from "./public-content-source";
 export function blockTextNodes(block: HTMLElement): Text[] {
-  const nodes: Text[] = [];
-  const walk = (node: Node) => {
-    if (node.nodeType === 1 && (node as Element).getAttribute("data-selection-ignore") === "true") return;
-    if (node.nodeType === 3) nodes.push(node as Text);
-    else node.childNodes.forEach(walk);
-  };
-  walk(block);
+  const nodes: Text[]=[]; const walker=block.ownerDocument.createTreeWalker(block,NodeFilter.SHOW_TEXT);
+  for(let node=walker.nextNode() as Text | null;node;node=walker.nextNode() as Text | null) {
+    if (!node.parentElement?.closest('[data-selection-ignore="true"]')) nodes.push(node);
+  }
   return nodes;
 }
-
-/** Build a live Range for a code-point span inside one report block. */
-export function blockTextRange(block: HTMLElement, startCodePoint: number, endCodePoint: number): Range | null {
-  const nodes = blockTextNodes(block);
-  const text = nodes.map((node) => node.data).join("");
-  const start = codePointOffsetToUtf16Offset(text, startCodePoint);
-  const end = codePointOffsetToUtf16Offset(text, endCodePoint);
+export function blockTextRange(block: HTMLElement, start: number, end: number): Range | null {
   if (start >= end) return null;
-  const range = block.ownerDocument.createRange();
-  let offset = 0, started = false, ended = false;
-  for (const node of nodes) {
-    if (!started && start < offset + node.length) { range.setStart(node, start - offset); started = true; }
-    if (!ended && end <= offset + node.length) { range.setEnd(node, end - offset); ended = true; break; }
-    offset += node.length;
+  const a = domBoundary(block, start), b = domBoundary(block, end);
+  if (!a || !b) return null;
+  const range = block.ownerDocument.createRange(); range.setStart(...a); range.setEnd(...b); return range;
+}
+export function findPublicSelectionSegments(container: HTMLElement, selected: PublicSelection, blocks?: PublicProjection) {
+  const nodes = paragraphRange(container, selected.blockPointer, selected.endBlockPointer ?? selected.blockPointer);
+  if (!nodes.length) return [];
+  if (blocks) {
+    const keys = selectionKeys(blocks, selected.blockPointer, selected.endBlockPointer);
+    if (keys.length !== nodes.length || nodes.some((node,i) => node.dataset.reportPointer !== keys[i] || paragraphText(node) !== blocks.get(keys[i]))) return [];
   }
-  return started && ended ? range : null;
+  const segments = nodes.map((block,i) => ({block, start: i === 0 ? selected.start : 0, end: i === nodes.length-1 ? selected.end : Array.from(paragraphText(block)).length}));
+  if (segments.map(({block,start,end}) => Array.from(paragraphText(block)).slice(start,end).join("")).join("\n") !== selected.highlightText) return [];
+  return segments;
 }
-
-/** Resolve a stored selection back to a live text range, without touching the user's selection. */
-export function findPublicSelectionRange(
-  container: HTMLElement,
-  selected: PublicSelection,
-  blocks?: PublicProjection,
-): PublicSelectionRange | null {
-  const block = [...container.querySelectorAll<HTMLElement>("[data-report-pointer]")]
-    .find(node => node.dataset.reportPointer === selected.blockPointer);
-  if (!block) return null;
-  const text = blockTextNodes(block).map((node) => node.data).join("");
-  if (blocks && text !== blocks.get(selected.blockPointer)) return null;
-  if (text.slice(
-    codePointOffsetToUtf16Offset(text, selected.start),
-    codePointOffsetToUtf16Offset(text, selected.end),
-  ) !== selected.highlightText) return null;
-  const range = blockTextRange(block, selected.start, selected.end);
-  return range ? { range, block } : null;
+export function findPublicSelectionRange(container: HTMLElement, selected: PublicSelection, blocks?: PublicProjection) {
+  const segments = findPublicSelectionSegments(container, selected, blocks);
+  if (!segments.length) return null;
+  const first=segments[0], last=segments[segments.length-1];
+  const a=domBoundary(first.block,first.start), b=domBoundary(last.block,last.end);
+  if (!a || !b) return null;
+  const range=container.ownerDocument.createRange(); range.setStart(...a); range.setEnd(...b);
+  return {range,block:first.block};
 }
-
-/** Reveal a stored selection: open collapsed sections, scroll it into view and select it. */
+/** Never mutate React's DOM with mark wrappers. Use a browser Range for replay. */
 export function revealPublicSelection(container: HTMLElement, selected: PublicSelection, blocks?: PublicProjection): boolean {
-  const found = findPublicSelectionRange(container, selected, blocks);
-  if (!found) return false;
-  for (let node: HTMLElement | null = found.block; node; node = node.parentElement) {
-    if (node.tagName === "DETAILS") (node as HTMLDetailsElement).open = true;
+  const nodes = paragraphRange(container, selected.blockPointer, selected.endBlockPointer ?? selected.blockPointer);
+  if (!nodes.length) return false;
+  if (blocks) {
+    const keys = selectionKeys(blocks, selected.blockPointer, selected.endBlockPointer);
+    if (keys.length !== nodes.length || nodes.some((node,i) => node.dataset.reportPointer !== keys[i] || paragraphText(node) !== blocks.get(keys[i]))) return false;
   }
-  found.block.scrollIntoView?.({ block: "center" });
+  const pieces = nodes.map((node, i) => Array.from(paragraphText(node)).slice(i === 0 ? selected.start : 0, i === nodes.length - 1 ? selected.end : undefined).join(""));
+  if (pieces.join("\n") !== selected.highlightText) return false;
+  const start = domBoundary(nodes[0], selected.start), end = domBoundary(nodes[nodes.length - 1], selected.end);
+  if (!start || !end) return false;
+  for (const node of nodes) {
+    for (let parent: HTMLElement | null = node; parent && parent !== container; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true;
+    }
+  }
+  const range = container.ownerDocument.createRange();
+  range.setStart(...start); range.setEnd(...end);
+  nodes[0].scrollIntoView?.({ block: "center" });
   const selection = container.ownerDocument.defaultView?.getSelection();
-  selection?.removeAllRanges();
-  selection?.addRange(found.range);
+  selection?.removeAllRanges(); selection?.addRange(range);
   return true;
+}
+
+export interface NoteMarkSegment { block: HTMLElement; nodes: Text[]; key: string; start: number; end: number }
+/** Build a range against the adapter's verified text nodes, without adding DOM attributes. */
+export function textNodesRange(nodes: Text[], start: number, end: number): Range | null {
+  const text=nodes.map(n=>n.data).join("");
+  if(start<0 || end<=start || end>Array.from(text).length || !nodes.length)return null;
+  const boundary=(offset:number):[Text,number]|null=>{
+    let units=Array.from(text).slice(0,offset).join("").length;
+    for(const node of nodes){if(units<=node.length)return [node,units];units-=node.length;}
+    return null;
+  };
+  const a=boundary(start),b=boundary(end);if(!a||!b)return null;
+  const range=nodes[0].ownerDocument.createRange();range.setStart(...a);range.setEnd(...b);return range;
 }
