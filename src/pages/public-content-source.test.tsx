@@ -138,30 +138,24 @@ it("restores a pinned deep link and passes only server-verified text to feature 
   expect(changed.mock.lastCall![0]).toBeNull();
 });
 
-it("shrinks the selection tools to three floating actions while the notes drawer is open", async () => {
+it("keeps notes in the unified selection panel alongside existing actions", async () => {
   vi.stubEnv("VITE_WORKBENCH_MODE", "enabled");
   const target = { dailyReportId: sourceIdentity(sources.topic), anchor: encodePublicAnchor("/abstract", 2, 3) };
-  const payload = { target, highlightText: "😀", projectionVersion: golden.projectionVersion, artifactSha256: "c".repeat(64) };
-  const request = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } })));
-  vi.stubGlobal("fetch", request);
-  vi.spyOn(sessionModule, "useWorkbenchSession").mockReturnValue({
-    api: new WorkbenchApi(), session: { member: { role: "researcher" } }, onClearMemory: () => () => {},
-  } as unknown as sessionModule.WorkbenchSessionState);
+  const add=vi.fn();
   render(<MemoryRouter initialEntries={[publicSelectionPath(target)]}>
-    <PublicContentSelection source={sources.topic} blocks={blocks.topic}>
+    <PublicContentSelection source={sources.topic} blocks={blocks.topic} onAddNote={add}>
       <p data-report-pointer="/abstract">摘要😀</p>
     </PublicContentSelection>
   </MemoryRouter>);
   await screen.findByText("已定位到该版本的原文");
-  document.body.classList.add("public-notes-open");
-  const toolbar = await screen.findByRole("toolbar", { name: "选文操作" });
-  expect(toolbar.querySelectorAll("button")).toHaveLength(3);
-  expect(within(toolbar).getByText("添加笔记")).toBeTruthy();
-  expect(within(toolbar).getByText("核验原文")).toBeTruthy();
-  expect(within(toolbar).getByText("复制定位")).toBeTruthy();
-  expect(screen.queryByLabelText("选取的原文")).toBeNull();
-  act(() => document.body.classList.remove("public-notes-open"));
-  await waitFor(() => expect(screen.queryByRole("toolbar", { name: "选文操作" })).toBeNull());
+  fireEvent.click(screen.getByRole("button",{name:"展开选文面板"}));
+  const panel=screen.getByRole("complementary",{name:"原文选取"});
+  expect(within(panel).getByRole("button",{name:"反馈"})).toBeTruthy();
+  expect(within(panel).getByRole("button",{name:"核验原文"})).toBeTruthy();
+  fireEvent.click(within(panel).getByRole("button",{name:"添加笔记"}));
+  expect(add).toHaveBeenCalledWith(expect.objectContaining({target,highlightText:"😀"}));
+  fireEvent.click(screen.getByRole("button",{name:"展开选文面板"}));
+  expect(screen.getByLabelText("选取的原文").textContent).toBe("😀");
 });
 
 it("keeps compact selections reachable, preserves them on collapse, and clears them on cancel", async () => {

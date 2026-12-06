@@ -92,16 +92,10 @@
   top: calc(var(--header-height, 72px) + 20px);
   right: 8px;
   z-index: 81;
-  padding: 5px 10px;
-  min-height: 30px;
-  border-color: transparent;
-  background: #0f6b47;
-  color: #fff;
-  font-weight: 600;
-  box-shadow: 0 6px 18px rgba(15, 107, 71, 0.32);
+  background: var(--bg-surface, Canvas);
+  color: var(--ink-primary, CanvasText);
+  box-shadow: var(--shadow-md, 0 4px 18px #0002);
 }
-.public-selection-trigger::before { content: "✎"; margin-right: 4px; }
-.public-selection-trigger:hover { background: #0b5637; }
 .public-selection-rail[data-placement="compact"] .public-selection-tools {
   position: fixed;
   top: calc(var(--header-height, 72px) + 60px);
@@ -131,37 +125,6 @@
 .public-selection-context { display: block; margin-bottom: 6px; white-space: normal; }
 .public-selection-image { display: block; max-width: 100%; height: auto; margin-bottom: 8px; }
 .public-selection-footer { min-height: 0; flex-shrink: 1; overflow-y: auto; overscroll-behavior: contain; }
-/* Floating selection toolbar shown while the notes drawer occupies the right edge. */
-.public-selection-mini {
-  position: fixed;
-  right: calc(var(--public-notes-drawer-width, 380px) + 16px);
-  top: calc(var(--header-height, 72px) + 12px);
-  z-index: 130;
-  display: inline-flex;
-  gap: 6px;
-  padding: 6px;
-  border: 1px solid #d8e0da;
-  border-radius: 10px;
-  background: #fff;
-  box-shadow: 0 8px 24px rgba(15, 42, 30, 0.14);
-}
-.public-selection-mini button {
-  min-height: 32px;
-  padding: 0 10px;
-  border: 1px solid #d8e0da;
-  border-radius: 7px;
-  background: #fff;
-  color: #123a2a;
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.public-selection-mini button:hover:not(:disabled) { background: #f2f7f4; }
-.public-selection-mini button:disabled { opacity: 0.5; cursor: not-allowed; }
-.public-selection-mini .public-selection-mini-add { background: #0f6b47; border-color: #0f6b47; color: #fff; }
-.public-selection-mini .public-selection-mini-add:hover:not(:disabled) { background: #0b5637; }
-@media (max-width: 720px) {
-  .public-selection-mini { right: 12px; top: auto !important; bottom: 12px; }
-}
-.public-content-selection > .public-selection-body { position: relative; z-index: 1; }
+
+/* Overlay coordinates stay relative to the unchanged reading body. */
+.public-selection-body { position: relative; }

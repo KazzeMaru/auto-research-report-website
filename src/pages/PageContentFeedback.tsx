@@ -1,3 +1,5 @@
+import PublicPageNotes, {type PageNotesDocument} from "./PublicPageNotes";
+import PublicNotesDrawer from "./PublicNotesDrawer";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
@@ -43,6 +45,8 @@ export function PinnedPublicPage() {
   const { id } = useParams(),
     [params] = useSearchParams(),
     version = params.get("version") ?? "";
+  const [noteSelection,setNoteSelection]=useState<PublicSelection|null>(null);
+  const [requestedNotes,setRequestedNotes]=useState<string[]|null>(null);
   const [result, setResult] = useState<{ version: string; doc?: PageDocument }>();
   useEffect(() => {
     const c = new AbortController();
@@ -64,7 +68,7 @@ export function PinnedPublicPage() {
       </p>
     );
   return (
-    <PublicContentSelection source={{ kind: "page", id: doc.page, version }} blocks={blocks}>
+    <PublicContentSelection source={{ kind: "page", id: doc.page, version }} blocks={blocks} onAddNote={setNoteSelection} onOpenNotes={setRequestedNotes}>
       <article className="feedback-card page-feedback-source">
         <h1>{doc.title}</h1>
         {doc.blocks.map((b, i) => (
@@ -87,6 +91,7 @@ export function PinnedPublicPage() {
           </div>
         ))}
       </article>
+      <PublicNotesDrawer source={{kind:"page",id:doc.page,version}} selection={noteSelection} onSelectionHandled={()=>setNoteSelection(null)} requestedNotes={requestedNotes} onRequestedNotesHandled={()=>setRequestedNotes(null)} />
     </PublicContentSelection>
   );
 }
@@ -123,12 +128,15 @@ export function PageContentFeedback() {
   const state = useWorkbenchSession();
   const owner = state?.session?.member.user_id;
   const cancelCapture = useRef(() => {});
+  const [notePage,setNotePage]=useState<(PageNotesDocument & {route:string;owner?:string})>();
+  const [noteSelection,setNoteSelection]=useState<PublicSelection|null>(null);
   const [candidate, setCandidate] = useState<Candidate>();
   const [notice, setNotice] = useState("");
   const [host, setHost] = useState<Element>();
   const [pageChoice, setPageChoice] = useState<Candidate>();
   useEffect(() => {
     setCandidate(undefined);
+    setNotePage(undefined); setNoteSelection(null);
     setNotice("");
     setHost(undefined);
     setPageChoice(undefined);
@@ -163,6 +171,15 @@ export function PageContentFeedback() {
         throw e;
       }));
     }
+    // Reuse the adapter's verified publication; restore topic notes without requiring a new selection.
+    const preload=requestAnimationFrame(()=>{
+      const root=publicPageRoot();
+      if(workbench && route?.startsWith("/topics/") && root instanceof HTMLElement && !root.querySelector("[data-report-pointer]")){
+        void published(root).then(({doc,version})=>{
+          if(!controller.signal.aborted) setNotePage({source:{kind:"page",id:doc.page,version},doc,container:root,route,owner});
+        }).catch(()=>{/* Capture keeps the existing, actionable publication error message. */});
+      }
+    });
     async function capture(graphic?: Element) {
       const root = publicPageRoot(),
         s = window.getSelection();
@@ -215,6 +232,8 @@ export function PageContentFeedback() {
         if (controller.signal.aborted || generation !== serial) return;
         const source = { kind: "page" as const, id: doc.page, version };
         const blocks = projection(doc);
+        if(workbench && route?.startsWith("/topics/") && root instanceof HTMLElement)
+          setNotePage({source,doc,container:root,route,owner});
         const heading = doc.blocks.findIndex((b) => b.text.trim() === doc.title);
         if (heading >= 0) {
           const title = doc.blocks[heading].text;
@@ -348,10 +367,12 @@ export function PageContentFeedback() {
     const unregister = state?.onClearMemory?.(() => {
       ++generation;
       setCandidate(undefined);
+      setNoteSelection(null);
       setPageChoice(undefined);
       setNotice("");
     });
     return () => {
+      cancelAnimationFrame(preload);
       observer.disconnect();
       main?.querySelectorAll("[data-feedback-focusable]").forEach((el) => {
         el.removeAttribute("tabindex");
@@ -369,11 +390,13 @@ export function PageContentFeedback() {
       document.removeEventListener("keydown", keyboard, true);
     };
   }, [route, owner, location.key, state?.onClearMemory]);
-  if (!host) return null;
+  const notes=notePage?.route===route && notePage.owner===owner ? <PublicPageNotes key={route} document={notePage} selection={noteSelection} onSelectionHandled={()=>setNoteSelection(null)}/> : null;
+  if (!host) return notes;
   const selected = candidate ?? pageChoice;
   const container = selected?.container ?? publicPageRoot();
-  if (!(container instanceof HTMLElement)) return null;
-  return createPortal(<PublicContentSelection
+  if (!(container instanceof HTMLElement)) return notes;
+  return <>{notes}{createPortal(<PublicContentSelection
+    onAddNote={workbench && route?.startsWith("/topics/") && candidate && !candidate.media && !candidate.imageUrl && !container.querySelector('[data-report-pointer]') ? setNoteSelection : undefined}
     source={selected?.selection.source ?? emptySource}
     blocks={selected?.blocks ?? emptyBlocks}
     external={{container, selection: candidate?.selection ?? null, message: notice,
@@ -385,5 +408,5 @@ export function PageContentFeedback() {
         setCandidate(pageChoice); setPageChoice(undefined); setNotice("");
       }}>改为反馈整页（引用页面标题）</button> : undefined,
     }}
-  >{null}</PublicContentSelection>, host);
+  >{null}</PublicContentSelection>, host)}</>;
 }

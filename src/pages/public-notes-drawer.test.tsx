@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, act } from "@testing-library/react";
 import PublicNotesDrawer from "./PublicNotesDrawer";
 import { AgentApiError } from "./workbench-agent-contracts";
 import type { PublicSelection } from "./public-content-source";
@@ -9,14 +9,15 @@ const mocks = vi.hoisted(() => ({
   listItems: vi.fn(),
   upsertItem: vi.fn(),
   deleteItem: vi.fn(),
-  session: { current: null as null | { member: { role: string } } },
+  clear: null as null | (() => void),
+  session: { current: null as null | { member: { role: string; user_id?: string } } },
 }));
 
 vi.mock("./WorkbenchSession", () => ({
   useWorkbenchSession: () => ({
     api: { marker: "test-api" },
     session: mocks.session.current,
-    onClearMemory: () => () => {},
+    onClearMemory: (fn: () => void) => { mocks.clear=fn; return () => { mocks.clear=null; }; },
   }),
 }));
 
@@ -165,23 +166,25 @@ describe("public notes drawer", () => {
     await waitFor(() => expect(screen.queryByLabelText("自写笔记正文")).toBeNull());
   });
 
-  it("lets a signed-out visitor close the drawer and reflow the article", async () => {
+  it("lets a signed-out visitor close the temporary drawer", async () => {
     mocks.session.current = null;
     render(<PublicNotesDrawer source={source} selection={null} onSelectionHandled={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "笔记" }));
     expect(await screen.findByText(/后使用笔记/)).toBeTruthy();
-    await waitFor(() => expect(document.body.classList.contains("public-notes-open")).toBe(true));
+    expect(screen.getByRole("dialog", { name: "原文笔记" })).toBeTruthy();
+    expect(document.body.classList.contains("public-notes-open")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "返回阅读" }));
-    await waitFor(() => expect(document.body.classList.contains("public-notes-open")).toBe(false));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "原文笔记" })).toBeNull());
     expect(screen.getByRole("button", { name: "笔记" }).getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("closes on Escape and keeps the page class in sync", async () => {
+  it("closes on Escape without modifying the reading column", async () => {
     render(<PublicNotesDrawer source={source} selection={null} onSelectionHandled={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "笔记" }));
-    await waitFor(() => expect(document.body.classList.contains("public-notes-open")).toBe(true));
+    expect(screen.getByRole("dialog", { name: "原文笔记" })).toBeTruthy();
+    expect(document.body.classList.contains("public-notes-open")).toBe(false);
     fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => expect(document.body.classList.contains("public-notes-open")).toBe(false));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "原文笔记" })).toBeNull());
   });
 
   it("opens the requested note from an in-article marker", async () => {
@@ -207,4 +210,55 @@ describe("public notes drawer", () => {
     expect(screen.queryByText("本段落共 2 条笔记")).toBeNull();
     expect(handled).toHaveBeenCalled();
   });
+});
+
+it("clears private state immediately and ignores a late list response after logout", async()=>{
+  let resolve!: (value: unknown)=>void;
+  mocks.listItems.mockImplementationOnce(()=>new Promise(r=>{resolve=r;}));
+  render(<PublicNotesDrawer source={source} selection={null} onSelectionHandled={()=>{}} />);
+  fireEvent.click(screen.getByRole("button",{name:"笔记"}));
+  await waitFor(()=>expect(mocks.listItems).toHaveBeenCalled());
+  act(()=>mocks.clear?.());
+  await act(async()=>resolve({items:[storedNote()],hasMore:false}));
+  expect(screen.queryByText("已有笔记")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+it("aborts a pending deletion and ignores its response after identity changes", async()=>{
+  let resolve!: (value: unknown)=>void;
+  mocks.deleteItem.mockImplementationOnce(()=>new Promise(r=>{resolve=r;}));
+  vi.spyOn(window,"confirm").mockReturnValue(true);
+  const {rerender}=render(<PublicNotesDrawer source={source} selection={null} onSelectionHandled={()=>{}} />);
+  fireEvent.click(screen.getByRole("button",{name:"笔记"}));
+  fireEvent.click(await screen.findByRole("button",{name:"删除"}));
+  const signal=mocks.deleteItem.mock.calls[0][1].signal;
+  mocks.session.current={member:{role:"researcher",user_id:"other"}};
+  mocks.listItems.mockResolvedValue({items:[],hasMore:false});
+  rerender(<PublicNotesDrawer source={source} selection={null} onSelectionHandled={()=>{}} />);
+  expect(signal.aborted).toBe(true);
+  await act(async()=>resolve(receipt("deleted")));
+  expect(screen.queryByText("已有笔记")).toBeNull();
+  vi.restoreAllMocks();
+});
+
+it("collapses on outside pointer interaction without losing an unsaved note",async()=>{
+  render(<><button>页面空白</button><PublicNotesDrawer source={source} selection={selection} onSelectionHandled={()=>{}} /></>);
+  fireEvent.change(screen.getByLabelText("自写笔记正文"),{target:{value:"还未保存的草稿"}});
+  fireEvent.pointerDown(screen.getByLabelText("自写笔记正文"));
+  expect(screen.getByRole("dialog",{name:"原文笔记"})).toBeTruthy();
+  fireEvent.pointerDown(screen.getByText("页面空白"));
+  expect(screen.queryByRole("dialog",{name:"原文笔记"})).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:/^笔记/}));
+  expect((screen.getByLabelText("自写笔记正文") as HTMLTextAreaElement).value).toBe("还未保存的草稿");
+  expect(mocks.upsertItem).not.toHaveBeenCalled();
+});
+it("resizes with keyboard controls and clamps to a narrow viewport",()=>{
+  render(<PublicNotesDrawer source={source} selection={selection} onSelectionHandled={()=>{}} />);
+  const handle=screen.getByRole("separator",{name:"调整笔记面板宽度"});
+  fireEvent.keyDown(handle,{key:"ArrowLeft"});expect(handle.getAttribute("aria-valuenow")).toBe("412");
+  fireEvent.keyDown(handle,{key:"Home"});expect(handle.getAttribute("aria-valuenow")).toBe("380");
+  const original=window.innerWidth;
+  Object.defineProperty(window,"innerWidth",{configurable:true,value:300});fireEvent(window,new Event("resize"));
+  expect(handle.getAttribute("aria-valuenow")).toBe("300");
+  fireEvent.keyDown(handle,{key:"ArrowLeft"});expect(handle.getAttribute("aria-valuenow")).toBe("300");
+  Object.defineProperty(window,"innerWidth",{configurable:true,value:original});
 });
