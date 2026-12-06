@@ -154,6 +154,15 @@ beforeEach(async () => {
   fetcher = vi.fn(async (input, init = {}) => {
     const url = new URL(String(input), "http://fixture.test"), path = url.pathname, method = init.method ?? "GET";
     const body = init.body ? JSON.parse(String(init.body)) : {};
+    // Serve only the actual published index and content-addressed documents.
+    // Other feedback endpoints still reach the unexpected-request assertion.
+    if (method === "GET" && /^\/feedback-pages\/(?:index\.json|documents\/[a-f0-9]{64}\.json)$/.test(path)) {
+      const bytes = publicText(path.slice(1));
+      const response = new Response(bytes, { headers: { "Content-Type": "application/json" } });
+      // Native Blob buffers share Node WebCrypto's realm; keep real SHA-256 verification.
+      response.arrayBuffer = () => new FetchBlob([bytes]).arrayBuffer();
+      return response;
+    }
     if (/^\/(word-reports|group-research|topic-assets|data|evidence)\//.test(path)) {
       return new Response(publicText(path.slice(1)), { headers: { "Content-Type": path.endsWith(".json") ? "application/json" : "text/plain" } });
     }
