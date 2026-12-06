@@ -34,6 +34,7 @@ from .note_sync import (
     migrate_before_redaction,
 )
 from .note_targets import sanitize_report_target
+from .session_titles import DEFAULT_TITLES, apply_initial_title, install_session_titles
 from .writer_metrics import writer_attempt
 
 Pathish = str | os.PathLike[str]
@@ -706,6 +707,8 @@ class UserKBConnectionPool:
                         _check_owner(db, owner)
                     initialized = (
                         exists
+                        and "title_origin"
+                        in {row[1] for row in db.execute("PRAGMA table_info(agent_sessions)")}
                         and db.execute(
                             "SELECT 1 FROM sqlite_master WHERE name='agent_memory_schema'"
                         ).fetchone()
@@ -757,6 +760,7 @@ class UserKBConnectionPool:
                                 from .memory_records import install_schema
 
                                 install_schema(db)
+                                install_session_titles(db)
                                 db.commit()
                             except BaseException:
                                 db.rollback()
@@ -1458,8 +1462,16 @@ class UserKBStore:
         with self.transaction(owner_user_id) as db:
             self._deny_revoked(db, "session", session_id)
             db.execute(
-                "INSERT INTO agent_sessions(session_id,study_id,title,summary,created_at,last_active_at) VALUES(?,?,?,?,?,?)",
-                (session_id, study_id, title, summary[:MAX_RETAINED_SUMMARY_CHARS], now, now),
+                "INSERT INTO agent_sessions(session_id,study_id,title,summary,created_at,last_active_at,title_origin) VALUES(?,?,?,?,?,?,?)",
+                (
+                    session_id,
+                    study_id,
+                    title,
+                    summary[:MAX_RETAINED_SUMMARY_CHARS],
+                    now,
+                    now,
+                    "pending" if title in DEFAULT_TITLES else "manual",
+                ),
             )
             self._refs(db, source_ids, "session", session_id, now)
             self._bump(db)
@@ -1529,6 +1541,12 @@ class UserKBStore:
                 "INSERT INTO agent_messages VALUES(?,?,?,?,?,?,?)",
                 (message_id, session_id, turn_id, role, body, _json(sorted(set(source_ids))), now),
             )
+            if role == "user" and body.strip():
+                first = db.execute(
+                    "SELECT body FROM agent_messages WHERE session_id=? AND role='user' AND trim(body)<>'' ORDER BY created_at,message_id LIMIT 1",
+                    (session_id,),
+                ).fetchone()
+                apply_initial_title(db, session_id, first[0], now)
             db.execute(
                 "UPDATE agent_sessions SET last_active_at=? WHERE session_id=?", (now, session_id)
             )

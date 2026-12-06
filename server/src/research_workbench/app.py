@@ -460,8 +460,14 @@ def create_app(
                     notes_router.service.public_source_resolver = PublicSourceResolver(
                         static, live_manager=lambda: live_reports
                     )
+                    runtime_router.service.public_source_resolver = (
+                        notes_router.service.public_source_resolver
+                    )
+                    runtime_router.service.feedback_store = FeedbackStore(
+                        config.data_dir, config.revocation_dir
+                    )
                     feedback_router = build_feedback_router(
-                        FeedbackStore(config.data_dir, config.revocation_dir),
+                        runtime_router.service.feedback_store,
                         notes_router.service.public_source_resolver,
                         config.feedback_reviewer_ids,
                     )

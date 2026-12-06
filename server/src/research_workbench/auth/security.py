@@ -44,11 +44,22 @@ def check_local_origin(request, config):
         raise AuthError(403, "origin_rejected", "请求来源验证未通过。")
 
 
-def check_csrf(request, config, session_secret):
+def check_csrf(request, config, session_secret, *, allow_same_origin_fetch_get=False):
     origins = request.headers.getlist("origin")
     tokens = request.headers.getlist("x-csrf-token")
+    # Same-origin browser GET fetches may omit Origin. Only the SSE caller opts
+    # into this alternative, with all browser-controlled metadata required.
+    # Cookie authentication and the exact CSRF secret remain mandatory below.
+    same_origin_fetch = (
+        allow_same_origin_fetch_get
+        and request.method == "GET"
+        and not origins
+        and request.headers.getlist("sec-fetch-site") == ["same-origin"]
+        and request.headers.getlist("sec-fetch-mode") in (["cors"], ["same-origin"])
+        and request.headers.getlist("sec-fetch-dest") == ["empty"]
+    )
     if (
-        origins != [config.workbench_origin]
+        (origins != [config.workbench_origin] and not same_origin_fetch)
         or request.headers.get("sec-fetch-site") == "cross-site"
         or len(tokens) != 1
         or len(tokens[0]) != 64

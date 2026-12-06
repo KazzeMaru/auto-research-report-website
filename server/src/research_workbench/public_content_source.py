@@ -6,6 +6,7 @@ artifacts through the existing live-snapshot lease / SafeDirectory boundary.
 
 import hashlib
 import re
+from contextlib import contextmanager
 from datetime import date
 from urllib.parse import quote, unquote
 
@@ -203,6 +204,40 @@ class PublicSourceResolver:
         self.static = static
         self.live_manager = live_manager
 
+    @contextmanager
+    def snapshot(self, *, website_asset=False):
+        """One sealed publication lease for a bounded read operation."""
+        snapshot, root = None, None
+        try:
+            manager = None if website_asset else self.live_manager()
+            snapshot = manager.acquire() if manager is not None else None
+            if snapshot:
+                root, files = snapshot.root, snapshot.files
+            elif self.static is not None:
+                root, files = SafeDirectory(self.static.directory), self.static.files
+            else:
+                raise SourceResolutionError("source_unavailable")
+            yield root, files
+        except SourceResolutionError:
+            raise
+        except (ValueError, KeyError, TypeError, OSError):
+            raise SourceResolutionError("source_unavailable") from None
+        finally:
+            if snapshot:
+                snapshot.release()
+            elif root is not None:
+                root.close()
+
+    @staticmethod
+    def read_document(root, files, path):
+        metadata = files.get(path)
+        if metadata is None:
+            raise SourceResolutionError("source_unavailable")
+        raw = root.read(path, size=metadata["size"], limit=MAX_JSON_BYTES)
+        if hashlib.sha256(raw).hexdigest() != metadata["sha256"]:
+            raise SourceResolutionError("artifact_mismatch")
+        return strict_json_loads(raw)
+
     def resolve(self, target, expected_text=None, *, for_generation=False):
         identity, anchor = target.get("dailyReportId"), target.get("anchor")
         kind, key, version = parse_source_identity(identity)
@@ -216,15 +251,10 @@ class PublicSourceResolver:
         if kind == "page":
             path = f"feedback-pages/documents/{version}.json"
         website_asset = analysis or kind == "page"
-        manager = None if website_asset else self.live_manager()
-        snapshot = manager.acquire() if manager is not None else None
-        root = None
-        try:
-            files = snapshot.files if snapshot else (self.static.files if self.static else {})
+        with self.snapshot(website_asset=website_asset) as (root, files):
             metadata = files.get(path)
             if metadata is None:
                 raise SourceResolutionError("source_unavailable")
-            root = snapshot.root if snapshot else SafeDirectory(self.static.directory)
             raw = root.read(path, size=metadata["size"], limit=MAX_JSON_BYTES)
             digest = hashlib.sha256(raw).hexdigest()
             if digest != metadata["sha256"] or (website_asset and digest != version):
@@ -258,15 +288,6 @@ class PublicSourceResolver:
                     raise SourceResolutionError("artifact_mismatch")
             result["artifactSha256"] = metadata["sha256"]
             return result
-        except SourceResolutionError:
-            raise
-        except (ValueError, KeyError, TypeError, OSError):
-            raise SourceResolutionError("source_unavailable") from None
-        finally:
-            if snapshot:
-                snapshot.release()
-            elif root is not None:
-                root.close()
 
 
 def is_public_selection(target):

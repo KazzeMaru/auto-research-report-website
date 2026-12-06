@@ -26,6 +26,8 @@ const PageContentFeedback = lazy(() => import("./PageContentFeedback").then(m=>(
 const PinnedPublicPage = lazy(() => import("./PageContentFeedback").then(m=>({default:m.PinnedPublicPage})));
 const WorkloadAnalysis = lazy(() => import("./WorkloadAnalysis"));
 const GroupMods = lazy(() => import("./GroupMods"));
+const AdminPreview = lazy(() => import("./AdminPreview"));
+const adminPreviewEnabled = import.meta.env.VITE_WORKBENCH_MODE !== "enabled" && import.meta.env.MODE !== "feedback-freeze" && import.meta.env.VITE_ADMIN_PREVIEW === "true";
 const AuthLoginPage = lazy(() => import("./AuthLoginPage"));
 const AuthRegisterPage = lazy(() => import("./AuthRegisterPage"));
 
@@ -60,13 +62,14 @@ export default function DocxPreview() {
     const load = pathname === "/" ? loadOverview : pathname === "/reports" ? loadArchive : undefined;
     if (load) void load().catch(() => { /* The local boundary supplies recovery when rendered. */ });
   }, [pathname]);
+  const adminPreviewRoute = adminPreviewEnabled && pathname === "/preview/admin";
   const sourceRoute = /^\/feedback-source\/[a-z0-9-]+$/.test(pathname);
   const authRoute = pathname === "/login" || pathname === "/register";
   const workloadRoute = !!useMatch("/workloads/:slug?");
   const groupRoute = /^\/group-mods(?:\/|$)/.test(pathname);
   const topicRoute = /^\/topics(?:\/|$)/.test(pathname);
   const feedbackRoute = pathname === "/feedback" && import.meta.env.VITE_WORKBENCH_MODE === "enabled";
-  const result = useJson<Catalog>(sourceRoute || authRoute || topicRoute || groupRoute || feedbackRoute || workloadRoute ? undefined : "catalog.json");
+  const result = useJson<Catalog>(adminPreviewRoute || sourceRoute || authRoute || topicRoute || groupRoute || feedbackRoute || workloadRoute ? undefined : "catalog.json");
   const catalog = result?.data;
   const days = useMemo(
     () => (catalog?.schemaVersion === 1 ? Object.keys(catalog.days).sort().reverse() : []),
@@ -79,8 +82,9 @@ export default function DocxPreview() {
   const topics = useJson<TopicIndex>(topicRoute ? "topics.json" : undefined);
 
   return (
-    <SiteLayout catalog={catalog} days={days} wide={overview || workbenchRoute || workloadRoute}>
-      {sourceRoute ? <Suspense fallback={<p role="status">正在打开固定版本…</p>}><Routes><Route path="/feedback-source/:id" element={<PinnedPublicPage/>}/></Routes></Suspense> : authRoute ? (
+    <SiteLayout catalog={catalog} days={days} wide={overview || workbenchRoute || workloadRoute || adminPreviewRoute}>
+      {adminPreviewEnabled && <p data-selection-ignore="true"><Link to="/preview/admin">管理员演示（模拟数据）</Link></p>}
+      {adminPreviewRoute ? <Suspense fallback={<p role="status">正在打开管理员演示…</p>}><AdminPreview /></Suspense> : sourceRoute ? <Suspense fallback={<p role="status">正在打开固定版本…</p>}><Routes><Route path="/feedback-source/:id" element={<PinnedPublicPage/>}/></Routes></Suspense> : authRoute ? (
         <Suspense fallback={<div className="overview-status-card" role="status">正在打开登录页面…</div>}>
           <Routes><Route path="/login" element={<AuthLoginPage />} /><Route path="/register" element={<AuthRegisterPage />} /></Routes>
         </Suspense>

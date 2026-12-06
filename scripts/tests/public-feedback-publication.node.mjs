@@ -108,32 +108,18 @@ test("new topic, edited quote, stale build, and immutable previous feedback link
         getSelection().setBaseAndExtent(node, 0, node, node.length);
         el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
       });
-      const trigger = page.getByRole("button", { name: "选文反馈" });
+      const trigger = page.getByRole("button", { name: "展开选文面板" });
       await trigger.waitFor();
-      async function verifyPlacement() {
-        await page.waitForFunction(() => {
-          const selection = getSelection();
-          const trigger = document.querySelector(".page-feedback-tools > button");
-          if (!selection?.rangeCount || !trigger) return false;
-          const caret = selection.getRangeAt(0).cloneRange();
-          caret.collapse(false);
-          const {right, top} = caret.getBoundingClientRect();
-          const button = trigger.getBoundingClientRect();
-          return Math.abs(button.left - right - 6) < 2 && Math.abs(button.top - top) < 2;
-        }, undefined, {timeout: 5000});
-      }
-      await verifyPlacement();
-      await paragraph.evaluate(el => {
-        const spacer = document.createElement("div");
-        spacer.style.height = "32px";
-        el.before(spacer);
-      });
-      await verifyPlacement();
+      const before = await paragraph.boundingBox();
+      assert.equal(await page.locator(".page-feedback-tools").count(), 0);
+      // Narrow layouts require deliberate opening; the reader keeps its geometry.
+      assert.equal(await page.getByRole("complementary", {name:"原文选取"}).count(), 0);
       await trigger.click();
-      const tools = page.getByRole("complementary", { name: "页面内容反馈" });
+      const tools = page.getByRole("complementary", { name: "原文选取" });
+      assert.equal(await paragraph.boundingBox().then(box => box.width), before.width);
       assert.equal(await tools.locator("blockquote").textContent(), text);
-      await tools.getByRole("button", { name: "复制定位" }).click();
-      await tools.getByText("定位链接已复制").waitFor();
+      await tools.getByRole("button", { name: "复制原文定位链接" }).click();
+      await tools.getByText("原文定位链接已复制").waitFor();
       const link = await page.evaluate(() => navigator.clipboard.readText());
       assert.ok(link.includes(version));
       return link;

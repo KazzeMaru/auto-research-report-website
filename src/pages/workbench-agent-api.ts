@@ -229,7 +229,7 @@ export class WorkbenchAgentApi extends AgentHttpClient {
   listSessions(params: { studyId?: string | null; standaloneOnly?: boolean; limit?: number; offset?: number } = {}, signal?: AbortSignal): Promise<AgentSessionListPage> {
     return this.request(`/api/agent/sessions${agentQuery(params)}`, { signal });
   }
-  createSession(input: { title?: string; studyId?: string | null; memoryMode?: MemoryMode; consentVersion?: string | null }, signal?: AbortSignal): Promise<AgentSession> {
+  createSession(input: { title?: string; studyId?: string | null; memoryMode?: MemoryMode; consentVersion?: string | null; reuseEmpty?: boolean }, signal?: AbortSignal): Promise<AgentSession> {
     return this.request("/api/agent/sessions", { method: "POST", body: input, signal });
   }
   getSession(sessionId: string, signal?: AbortSignal): Promise<AgentSessionDetail> {

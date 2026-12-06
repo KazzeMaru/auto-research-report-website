@@ -8,8 +8,14 @@ owner's persisted nodes. Client labels never establish identity or provenance.
 import json
 import math
 import re
+from urllib.parse import quote, unquote
 
-from ..retrieval.tree_builder import build_report_tree
+from ..public_content_source import (
+    SourceResolutionError,
+    decode_public_anchor,
+    parse_source_identity,
+)
+from ..retrieval.tree_builder import build_report_tree, report_selection_text
 from .sse import AgentRuntimeError, fail
 
 _FIELDS = frozenset(
@@ -26,6 +32,7 @@ _FIELDS = frozenset(
         "noteId",
         "dailyReportId",
         "studyId",
+        "anchor",
     }
 )
 _UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
@@ -56,6 +63,28 @@ def uuid_id(value):
     return value.lower()
 
 
+def private_selection_position(anchor):
+    match = re.fullmatch(
+        r"wb-sel:v1\?ptr=([^&]+)&s=(0|[1-9][0-9]{0,15})&e=([1-9][0-9]{0,15})", anchor
+    )
+    if not match:
+        raise fail("invalid_request")
+    encoded, first, last = match.groups()
+    try:
+        path = unquote(encoded, errors="strict")
+        pointer(path)
+    except (UnicodeError, ValueError):
+        raise fail("invalid_request") from None
+    start, end = int(first), int(last)
+    if (
+        quote(path, safe="~()*!.'-") != encoded
+        or not path
+        or not 0 <= start < end <= 9007199254740991
+    ):
+        raise fail("invalid_request")
+    return path, start, end
+
+
 def validate_chips(value):
     if type(value) is not list or len(value) > 16:
         raise fail("invalid_request")
@@ -65,11 +94,27 @@ def validate_chips(value):
             raise fail("invalid_request")
         for key, item in chip.items():
             clean_string(
-                item, 500 if key in {"label", "sectionTitle"} else 300, empty=key == "jsonPointer"
+                item,
+                1000 if key == "anchor" else 500 if key in {"label", "sectionTitle"} else 300,
+                empty=key == "jsonPointer",
             )
         kind = chip["kind"]
-        if kind not in {"report", "section", "note", "daily_report"}:
+        if kind not in {"report", "section", "note", "daily_report", "public_selection"}:
             raise fail("invalid_request")
+        if kind == "public_selection":
+            if set(chip) != {"id", "kind", "label", "dailyReportId", "anchor"}:
+                raise fail("invalid_request")
+            try:
+                parse_source_identity(chip["dailyReportId"])
+                decode_public_anchor(chip["anchor"])
+            except SourceResolutionError:
+                raise fail("invalid_request") from None
+        elif "anchor" in chip:
+            if kind != "section" or not chip.get("reportVersion"):
+                raise fail("invalid_request")
+            path, _, _ = private_selection_position(chip["anchor"])
+            if chip.get("jsonPointer") != path or chip.get("sectionId", path) != path:
+                raise fail("invalid_request")
         normalized = dict(chip)
         for key in ("reportId", "noteId", "studyId"):
             if key in normalized:
@@ -95,6 +140,16 @@ def validate_chips(value):
 class ReferenceResolver:
     def __init__(self, service):
         self.service = service
+
+    def public_selection(self, chip):
+        """Reconstruct a public quote from sealed artifacts, never from client text."""
+        resolver = self.service.public_source_resolver
+        if resolver is None:
+            raise fail("not_found")
+        try:
+            return resolver.resolve({key: chip[key] for key in ("dailyReportId", "anchor")})
+        except SourceResolutionError:
+            raise fail("not_found") from None
 
     def _catalog(self, owner, report_id):
         with self.service.control_store.connection() as db:
@@ -125,7 +180,7 @@ class ReferenceResolver:
             raise fail("not_found")
         return dict(row)
 
-    def _tree(self, report):
+    def _document(self, report):
         research = self.service.research_store
         if research is None:
             return None
@@ -148,8 +203,17 @@ class ReferenceResolver:
                 raw = stream.read(MAX_REPORT_BYTES + 1)
             if len(raw) > MAX_REPORT_BYTES:
                 raise ValueError()
+            return json.loads(raw)
+        except Exception:
+            raise fail("not_found") from None
+
+    def _tree(self, report):
+        document = self._document(report)
+        if document is None:
+            return None
+        try:
             return build_report_tree(
-                json.loads(raw),
+                document,
                 report_id=report["report_id"],
                 report_version=report["report_version"],
                 study_id=report["study_id"],
@@ -158,6 +222,38 @@ class ReferenceResolver:
             )
         except Exception:
             raise fail("not_found") from None
+
+    def private_selection(self, owner, chip, *, context=None, found=None):
+        path, start, end = private_selection_position(chip["anchor"])
+        found = found or self.report(
+            owner,
+            report_id=chip["reportId"],
+            version=chip["reportVersion"],
+            json_pointer=path,
+            context=context,
+        )
+        expected = {
+            node.node_id
+            for node in found["metadata"].values()
+            if node.level == 3 and node.source_path == path
+        }
+        authorized = {node["node_id"] for node in found["selected"]}
+        if not expected or not expected <= authorized:
+            raise fail("not_found")
+        try:
+            text = report_selection_text(self._document(found["report"]), path)
+            if end > len(text):
+                raise ValueError()
+        except (ValueError, TypeError, AttributeError):
+            raise fail("not_found") from None
+        # Prevent a concurrent lifecycle transition from releasing a fresh excerpt.
+        if self._catalog(owner, chip["reportId"])["report_version"] != chip["reportVersion"]:
+            raise fail("version_conflict")
+        return {
+            "target": {key: chip[key] for key in ("reportId", "reportVersion", "anchor")},
+            "highlightText": text[start:end],
+            "nodeIds": sorted(expected),
+        }
 
     def report(
         self,
@@ -346,7 +442,9 @@ class ReferenceResolver:
             ]
         resolved = []
         for chip in validate_chips(chips):
-            if chip["kind"] in {"report", "section"}:
+            if chip["kind"] == "public_selection":
+                self.public_selection(chip)
+            elif chip["kind"] in {"report", "section"}:
                 found = self.report(
                     owner,
                     report_id=chip["reportId"],
@@ -357,6 +455,8 @@ class ReferenceResolver:
                     study_id=chip.get("studyId"),
                     context=context,
                 )
+                if "anchor" in chip:
+                    self.private_selection(owner, chip, context=context, found=found)
                 chip = dict(
                     chip,
                     nodeId=found["node"]["node_id"],

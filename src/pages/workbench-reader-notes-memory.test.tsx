@@ -6,6 +6,7 @@ import { WorkbenchApi, WorkbenchError, type Job } from "./workbench-api";
 import { AgentApiError, type AgentMemoryItem, type MemoryClientLike, type NotesClientLike, type PrivateNoteItem,
   type PrivateNoteUpsertEvent, type PrivateNoteWriteReceipt, type WorkbenchReportPanelAgentProps } from "./workbench-agent-contracts";
 import WorkbenchReportPanel, { raceAbort } from "./WorkbenchReportPanel";
+import { AgentSelectionProvider } from "./AgentSelectionContext";
 import WorkbenchStructuredReport from "./WorkbenchStructuredReport";
 import WorkbenchReportOutline from "./WorkbenchReportOutline";
 import WorkbenchNotesPanel, { evaluateNoteStatus, WORKBENCH_NOTES_SOURCE_APP } from "./WorkbenchNotesPanel";
@@ -503,10 +504,18 @@ describe("section and selection callbacks", () => {
     expect(screen.getByText("/sections/0")).toBeTruthy(); expect(screen.getByText("我的私有想法")).toBeTruthy();
     await click("跳转原文"); expect(onSelectSection).toHaveBeenCalledWith(chip);
     expect(screen.getByRole("button", { name: "阅读与笔记" }).getAttribute("aria-pressed")).toBe("true");
-    selectInReader(view.container); await click("就这段提问"); expect(onAskAgentAboutSection.mock.calls.at(-1)?.[0]).toMatchObject({ reference: chip, quote: selection().exact });
+    selectInReader(view.container); await click("就这段提问"); expect(onAskAgentAboutSection.mock.calls.at(-1)?.[0]).toMatchObject({ reference: { ...chip, id: expect.any(String), jsonPointer: pointer, sectionId: pointer, anchor: selection().anchor }, quote: selection().exact });
+    expect(onAskAgentAboutSection.mock.calls.at(-1)?.[0].promptDraft).not.toContain(selection().exact);
     expect(fetcher).not.toHaveBeenCalled(); expect(notesApi.upsertItem).not.toHaveBeenCalled();
     view.rerender(display({ ...agent, activeSectionId: "/abstract" })); await settle();
     expect(view.container.querySelector('[data-section-pointer="/abstract"]')?.getAttribute("data-active")).toBe("true");
+  });
+  it("sends an exact selection to the floating assistant without saving or calling the legacy composer", async () => {
+    const openSelection = vi.fn(), onAskAgentAboutSection = vi.fn(), notesApi = notesClient();
+    const view = render(<AgentSelectionProvider value={{ openSelection }}>{display({ enabled: true, defaultStructured: true, notesApi, onAskAgentAboutSection })}</AgentSelectionProvider>);
+    await settle(); selectInReader(view.container); await click("就这段提问");
+    expect(openSelection).toHaveBeenCalledWith(expect.objectContaining({ kind: "section", reportId: "r1", reportVersion: "v1", jsonPointer: pointer, sectionId: pointer, anchor: selection().anchor }), selection().exact);
+    expect(onAskAgentAboutSection).not.toHaveBeenCalled(); expect(notesApi.upsertItem).not.toHaveBeenCalled();
   });
   it.each([7, 30, 90, 180, 365])("preserves valid research days %s and bounds long Unicode query drafts", async days => {
     reportRead.mockImplementation(async () => blob({ sections: [{ title: "  " + "𠀀".repeat(160) + "\n\u0000", paragraphs: ["body"] }] }));

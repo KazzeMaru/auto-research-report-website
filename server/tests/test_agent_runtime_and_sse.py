@@ -1041,6 +1041,58 @@ def test_csrf_and_origin_on_writes_and_sse(env, change):
             assert response.json()["detail"]["message"] == SAFE_ERROR_MESSAGES["forbidden"]
 
 
+@pytest.mark.parametrize("mode", ["cors", "same-origin"])
+def test_browser_same_origin_get_sse_without_origin_keeps_csrf_and_write_checks(env, mode):
+    row = reserve(env)
+    terminal(env, row)
+    app, _ = app_for(env)
+    values = headers(env)
+    values.pop("Origin")
+    values.update(
+        {"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": mode, "Sec-Fetch-Dest": "empty"}
+    )
+    with OfflineClient(app, base_url=ORIGIN, headers=values) as client:
+        response = client.get(f"/api/agent/turns/{row['turn_id']}/events")
+        assert response.status_code == 200 and "turn.completed" in response.text
+        assert client.post("/api/agent/sessions", json={}).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Sec-Fetch-Site": "same-site"},
+        {"Sec-Fetch-Site": "none"},
+        {"Sec-Fetch-Mode": "navigate"},
+        {"Sec-Fetch-Mode": "no-cors"},
+        {"Sec-Fetch-Dest": "document"},
+        {"Origin": "null"},
+        {"Origin": "https://evil.example"},
+        {"X-CSRF-Token": "bad"},
+        {"X-CSRF-Token": None},
+        {"Sec-Fetch-Site": None},
+        {"Sec-Fetch-Mode": None},
+        {"Sec-Fetch-Dest": None},
+    ],
+)
+def test_browser_sse_metadata_never_replaces_token_or_accepts_cross_origin(env, patch):
+    row = reserve(env)
+    terminal(env, row)
+    app, _ = app_for(env)
+    values = headers(env)
+    values.pop("Origin")
+    values.update(
+        {"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"}
+    )
+    for name, value in patch.items():
+        if value is None:
+            values.pop(name, None)
+        else:
+            values[name] = value
+    with OfflineClient(app, base_url=ORIGIN, headers=values) as client:
+        assert client.get(f"/api/agent/turns/{row['turn_id']}/events").status_code == 403
+
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -3239,7 +3291,11 @@ def test_node_refs_switches_apply_to_all_readers_and_citations(env, tool):
             if tool == "report_section_reader"
             else {"query": "disablednodeprivate"},
         )
-        assert "disablednodeprivate" not in json.dumps(output.data)
+        data = dict(output.data)
+        if tool == "note_lookup":
+            # Pagination echoes the caller's known filter, never a retrieved excerpt.
+            assert data.pop("lookup") == {"query": "disablednodeprivate", "limit": 20}
+        assert "disablednodeprivate" not in json.dumps(data)
         with pytest.raises(AgentRuntimeError):
             runtime.validate_citation(context.state, {"resourceId": node_id})
         await runtime.aclose()
