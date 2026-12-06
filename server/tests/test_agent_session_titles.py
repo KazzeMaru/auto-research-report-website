@@ -154,3 +154,58 @@ def test_legacy_titles_are_derived_in_summary_and_detail_without_read_writes(env
             db.execute("SELECT title FROM agent_sessions WHERE session_id=?", (sid,)).fetchone()[0]
             == "新对话"
         )
+
+
+@pytest.mark.parametrize("legacy_memory", [False, True])
+def test_recovery_validates_current_and_legacy_title_schema_without_mutation(env, legacy_memory):
+    from contextlib import closing
+
+    from research_workbench.agent_storage.recovery import _verify_private
+
+    sid = env.kb.create_session(OWNER)
+    env.kb.append_message(OWNER, sid, "检索备份恢复方案", role="user")
+    with env.kb.connection(OWNER) as original, closing(sqlite3.connect(":memory:")) as backup:
+        original.backup(backup)
+        if legacy_memory:
+            backup.execute("DROP TRIGGER agent_memory_erase_meta")
+            for table in (
+                "agent_memory_schema",
+                "agent_memory_meta",
+                "agent_memory_runs",
+                "agent_memory_suppressions",
+            ):
+                backup.execute(f"DROP TABLE {table}")
+            backup.execute("ALTER TABLE agent_memories DROP COLUMN write_policy")
+        before = list(backup.iterdump())
+        _verify_private(backup, OWNER)
+        assert list(backup.iterdump()) == before
+        assert backup.execute(
+            "SELECT title,title_origin FROM agent_sessions WHERE session_id=?", (sid,)
+        ).fetchone() == ("检索备份恢复方案", "auto")
+        backup.execute("ALTER TABLE agent_sessions DROP COLUMN title_origin")
+        before = list(backup.iterdump())
+        _verify_private(backup, OWNER)
+        assert list(backup.iterdump()) == before
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "TEXT",
+        "TEXT NOT NULL DEFAULT 'manual'",
+        "TEXT NOT NULL DEFAULT 'pending' CHECK(title_origin IN ('manual','pending','auto'))",
+        "TEXT NOT NULL DEFAULT 'manual' CHECK(title_origin IN ('manual','pending','auto','unknown'))",
+    ],
+)
+def test_recovery_rejects_malformed_title_metadata(env, definition):
+    from contextlib import closing
+
+    from research_workbench.agent_storage.recovery import OperationError, _verify_private
+
+    env.kb.create_session(OWNER)
+    with env.kb.connection(OWNER) as original, closing(sqlite3.connect(":memory:")) as backup:
+        original.backup(backup)
+        backup.execute("ALTER TABLE agent_sessions DROP COLUMN title_origin")
+        backup.execute(f"ALTER TABLE agent_sessions ADD COLUMN title_origin {definition}")
+        with pytest.raises(OperationError, match="private_schema_invalid"):
+            _verify_private(backup, OWNER)
