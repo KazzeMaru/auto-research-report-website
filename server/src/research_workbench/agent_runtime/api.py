@@ -237,6 +237,7 @@ def build_agent_runtime_router(
                     request,
                     config or SimpleNamespace(workbench_origin=str(request.base_url).rstrip("/")),
                     token,
+                    allow_same_origin_fetch_get=stream,
                 )
             except HTTPException:
                 raise fail("forbidden") from None
@@ -267,8 +268,13 @@ def build_agent_runtime_router(
     @router.post("/sessions", status_code=201)
     async def create_session(request: Request, member=Depends(member_dependency)):
         owner, epoch, session_hash = authenticate(request, member, write=True)
-        body = await strict_body(request, {"title", "studyId", "memoryMode", "consentVersion"})
+        body = await strict_body(
+            request, {"title", "studyId", "memoryMode", "consentVersion", "reuseEmpty"}
+        )
         title = text_field(body.get("title", ""), maximum=200, minimum=0)
+        reuse_empty = body.get("reuseEmpty", False)
+        if type(reuse_empty) is not bool:
+            raise fail("invalid_request")
         study = body.get("studyId")
         if study is not None:
             if not isinstance(study, str):
@@ -297,7 +303,24 @@ def build_agent_runtime_router(
                 ).fetchone()
             ):
                 raise fail("not_found")
-            with kb_store.transaction(owner):
+            with kb_store.transaction(owner) as private:
+                if reuse_empty and title in {"", "新对话"}:
+                    candidates = private.execute(
+                        "SELECT session_id FROM agent_sessions s WHERE study_id IS ? AND title_origin='pending' AND deleted_at IS NULL AND archived_at IS NULL AND memory_mode=? AND consent_version IS ? AND title IN ('','新对话') AND summary='' AND notepad_json='{}' AND NOT EXISTS (SELECT 1 FROM kb_tombstones k WHERE k.source_type='session' AND k.source_id=s.session_id AND k.permanently_blocked=1) AND NOT EXISTS (SELECT 1 FROM note_sync_cursors c WHERE c.source_app='@session-v1:delete:'||s.session_id) AND NOT EXISTS (SELECT 1 FROM agent_messages m WHERE m.session_id=s.session_id) AND NOT EXISTS (SELECT 1 FROM agent_turns t WHERE t.session_id=s.session_id) AND NOT EXISTS (SELECT 1 FROM agent_memories m WHERE m.session_id=s.session_id) AND NOT EXISTS (SELECT 1 FROM agent_source_refs r WHERE r.target_type='session' AND r.target_id=s.session_id) ORDER BY last_active_at DESC,session_id LIMIT 100",
+                        (study, mode, consent),
+                    ).fetchall()
+                    for candidate in candidates:
+                        sid = candidate[0]
+                        if control.execute(
+                            "SELECT 1 FROM wb_agent_usage_ledger WHERE session_id=? LIMIT 1", (sid,)
+                        ).fetchone():
+                            continue
+                        # Includes deletion intents/tombstones and live authorization checks.
+                        try:
+                            service.live_session(owner, sid)
+                        except HTTPException:
+                            continue
+                        return JSONResponse(service.sessions.summary(owner, sid), status_code=200)
                 session_id = kb_store.create_session(
                     owner, study_id=study, title=title, now=clock()
                 )

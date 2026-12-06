@@ -89,12 +89,12 @@ export interface AgentTurn {
   turnId: string; sessionId: string; state: AgentTurnState; eventsUrl?: string;
   reservationId?: string; settlementState?: AgentSettlementState;
 }
-export type AgentSkillName = "kb_decision_search" | "report_section_reader" | "note_lookup" | "public_daily_search" | "research_query" | "decompose_report" | "compare_reports";
-export type StructuredReferenceKind = "report" | "section" | "note" | "daily_report";
+export type AgentSkillName = "auto_retrieval" | "kb_decision_search" | "report_section_reader" | "note_lookup" | "feedback_lookup" | "public_daily_search" | "research_query" | "decompose_report" | "compare_reports";
+export type StructuredReferenceKind = "report" | "section" | "note" | "daily_report" | "public_selection";
 export interface StructuredReferenceChip {
   id: string; kind: StructuredReferenceKind; label: string; reportId?: string; reportVersion?: string;
   jsonPointer?: string; sectionId?: string; sectionTitle?: string; nodeId?: string; noteId?: string;
-  dailyReportId?: string; studyId?: string;
+  dailyReportId?: string; studyId?: string; anchor?: string;
 }
 export interface RetrievalTraceHit {
   resourceId: string; text: string; sourceId: string; sourceArchived: boolean; score: number | null;
@@ -102,6 +102,7 @@ export interface RetrievalTraceHit {
   reportId?: string; sectionId?: string; jsonPointer?: string;
 }
 export interface AgentCitation {
+  publicTarget?: { dailyReportId: string; anchor: string };
   citationId?: string; messageId?: string; resourceId?: string; url?: string; title?: string;
   sourcePath?: string; reportId?: string; sectionId?: string; jsonPointer?: string;
 }

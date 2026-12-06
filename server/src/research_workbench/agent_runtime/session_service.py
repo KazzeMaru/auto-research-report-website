@@ -177,7 +177,7 @@ class SessionService:
                     raise fail("state_conflict")
                 now = service.clock()
                 db.execute(
-                    "UPDATE agent_sessions SET title=?,last_active_at=? WHERE session_id=?",
+                    "UPDATE agent_sessions SET title=?,title_origin='manual',last_active_at=? WHERE session_id=?",
                     (title, now, session_id),
                 )
                 key = "session:" + session_id

@@ -217,11 +217,22 @@ def split_message_delta_chunks(
 
 
 class EventJournal:
-    def __init__(self, kb_store, *, clock=time, page_size=50, control_store=None):
+    def __init__(
+        self,
+        kb_store,
+        *,
+        clock=time,
+        page_size=50,
+        control_store=None,
+        public_source_validator=None,
+        feedback_source_validator=None,
+    ):
         if type(page_size) is not int or not 1 <= page_size <= 50:
             raise ValueError("page_size must be between 1 and 50")
         self.kb_store, self.clock, self.page_size = kb_store, clock, page_size
         self.control_store = control_store
+        self.public_source_validator = public_source_validator
+        self.feedback_source_validator = feedback_source_validator
 
     @staticmethod
     def metadata(db, turn_id):
@@ -425,6 +436,21 @@ class EventJournal:
                     if source is None:
                         raise ValueError("missing source")
                     kind, identity = source["source_type"], source["source_id"]
+                if kind == "feedback" or key.startswith("feedback-query:"):
+                    if (
+                        kind != "feedback"
+                        or source is None
+                        or self.feedback_source_validator is None
+                        or not self.feedback_source_validator(owner, source)
+                    ):
+                        raise ValueError("unavailable feedback")
+                if key.startswith("sealed-public:"):
+                    if (
+                        kind != "public_daily"
+                        or self.public_source_validator is None
+                        or not self.public_source_validator(source)
+                    ):
+                        raise ValueError("unavailable sealed publication")
                 if db.execute(
                     "SELECT 1 FROM kb_tombstones WHERE permanently_blocked=1 AND (source_id=? OR (source_type=? AND source_id=?))",
                     (key, kind, identity),
@@ -775,6 +801,7 @@ class TurnRuntimeState:
     excerpt_source_ids: set[str] = field(default_factory=set)
     retained_source_ids: set[str] = field(default_factory=set)
     references: list[dict] = field(default_factory=list)
+    public_sources: dict[str, dict] = field(default_factory=dict)
 
 
 class StreamHandle(NamedTuple):

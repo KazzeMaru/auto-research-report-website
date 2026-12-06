@@ -298,3 +298,16 @@
   .wb-agent-workspace .wb-agent-switch::after { background: ButtonText; }
   .wb-agent-workspace .wb-agent-mention-option[aria-selected="true"] { outline: 2px solid Highlight; }
 }
+
+/* Feedback filters belong to the private composer, not the public reader. */
+.wb-agent-workspace .wb-feedback-query-filters { width: 100%; clear: both; grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: min(240px, 32dvh); overflow: auto; border: 0; padding: 4px 0; }
+.wb-agent-workspace .wb-feedback-query-filters legend { font-size: .8rem; font-weight: 650; }
+.wb-agent-workspace .wb-feedback-query-filters label:first-of-type { grid-column: 1 / -1; }
+.wb-agent-workspace .wb-feedback-query-filters :is(input, select) { border: 1px solid var(--border-default, #d0ded5); border-radius: 6px; background: var(--bg-surface, #fff); color: inherit; padding: 5px; }
+.wb-agent-workspace .wb-feedback-query-filters p { font-size: .75rem; margin: 0; color: var(--ink-secondary, #54665e); }
+.wb-agent-workspace .wb-agent-note-results { border: 1px solid var(--border-default, #d0ded5); border-radius: .65rem; padding: .75rem; margin: .5rem 0; }
+.wb-agent-workspace .wb-agent-note-results article + article { border-top: 1px solid var(--border-default, #d0ded5); padding-top: .5rem; }
+.wb-agent-workspace .wb-agent-note-results blockquote { margin: .5rem 0; padding-left: .65rem; border-left: 3px solid var(--brand-primary, #14604d); }
+
+.wb-agent-workspace .wb-agent-composer textarea { width: 100%; clear: both; }
+.wb-selection-assistant-panel .wb-agent-composer-slot { max-height: 68%; min-height: 0; overflow-y: auto; overscroll-behavior: contain; flex-shrink: 0; }

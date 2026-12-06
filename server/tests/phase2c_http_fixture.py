@@ -6,6 +6,7 @@ SQLite, retrieval, private stores, and SSE are the production implementations.
 
 import argparse
 import asyncio
+import hashlib
 import json
 import secrets
 import socket
@@ -19,9 +20,7 @@ import uvicorn
 from test_agent_runtime_and_sse import FakeSystemOne
 from test_local_auth_and_migration import QuietDispatcher
 from test_notes_memory_and_rbac_api import OfflineGitHub, _build_baseline
-from test_public_content_source import GOLDEN
 from test_research_skill_and_outbox import CONFIG, World, report_data
-from test_static_cache_and_live_reports import web_build
 
 from research_workbench.app import create_app
 from research_workbench.auth import AuthConfig
@@ -31,6 +30,45 @@ from research_workbench.research.schema import WORKSPACE_SCHEMA
 
 TEXT = "甲📝乙🚀𠀀中文研究终点"
 PASSWORD = "phase2c-local-fixture-password"
+
+
+def public_fixture(root):
+    """Seal shared Golden publications for real same-origin retrieval tests."""
+    golden = json.loads(
+        (
+            Path(__file__).resolve().parents[2]
+            / "docs/contracts/public-content-selection/golden.json"
+        ).read_text(encoding="utf-8")
+    )
+    daily, topic = golden["daily"], golden["topic"]
+    documents = {
+        "word-reports/catalog.json": {"days": {daily["day"]: {"current": daily["sha256"]}}},
+        "word-reports/topics.json": {
+            "topics": [
+                {"id": "sample", "title": "测试专题", "report": {"version": topic["version"]}}
+            ]
+        },
+        f"word-reports/{daily['day']}/{daily['sha256']}/report.json": daily,
+        f"word-reports/topic-reports/sample/{topic['version']}/report.json": topic,
+    }
+    files = {"index.html": b"<!doctype html><title>Offline HTTP fixture</title>"}
+    files.update(
+        {path: json.dumps(doc, ensure_ascii=False).encode() for path, doc in documents.items()}
+    )
+    for path, raw in files.items():
+        destination = root / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(raw)
+    receipt = dict(
+        format="research-workbench-web-v1",
+        mode="workbench",
+        api="same-origin",
+        base="/",
+        sourceCommit="0" * 40,
+        files={path: hashlib.sha256(raw).hexdigest() for path, raw in files.items()},
+    )
+    (root / "workbench-release.json").write_text(json.dumps(receipt))
+    return root
 
 
 class PublicationFixture:
@@ -49,8 +87,13 @@ class PublicationFixture:
         return result
 
 
-async def answer(**_):
+async def answer(*, evidence, **_):
     # Yield actual asynchronous chunks through the production event journal.
+    if evidence.data.get("mode") == "sealed_keyword":
+        from research_workbench.agent_runtime.answer_llm import deterministic_answer
+
+        yield deterministic_answer(evidence, "public_daily_search")
+        return
     yield {"text": "离线集成回答："}
     await asyncio.sleep(0.01)
     yield {"text": "嵌套证据已核对。", "memory_proposals": ["待验证的研究假设"]}
@@ -68,14 +111,12 @@ async def serve(root, version):
             db.execute("UPDATE wb_runtime_meta SET value=? WHERE key='origin'", (origin,))
             if version == 3:
                 db.executescript(WORKSPACE_SCHEMA)
-        web = None
-        if version == 4:
-            daily = GOLDEN["daily"]
-            web = root.parent / "public-site"
-            path = f"word-reports/{daily['day']}/{daily['sha256']}/report.json"
-            web_build(web, {path: json.dumps(daily, ensure_ascii=False).encode()})
         config = WorkbenchConfig(
-            origin, root, web_dir=web, allow_loopback_http=True, minimum_free_bytes=0
+            origin,
+            root,
+            web_dir=public_fixture(root / "public-fixture"),
+            allow_loopback_http=True,
+            minimum_free_bytes=0,
         )
         auth_config = AuthConfig(
             origin,

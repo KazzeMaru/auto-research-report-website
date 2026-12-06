@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import PublicContentSelection from "./PublicContentSelection";
+import { WorkbenchSessionProvider } from "./WorkbenchSession";
+import WorkbenchSelectionAssistant from "../shell/WorkbenchSelectionAssistant";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import golden from "../../docs/contracts/public-content-selection/golden.json";
@@ -93,6 +96,81 @@ afterEach(() => {
 });
 
 describe("Phase 2C live create_app HTTP/SSE full stack", () => {
+  it.each(["daily", "topic"] as const)("passes %s public selection through the floating assistant and real sealed publication search", async kind => {
+    const source: PublicSource = kind === "daily"
+      ? { kind, id: golden.daily.day, version: golden.daily.sha256 }
+      : { kind, id: "sample", version: golden.topic.version };
+    const pointer = kind === "daily" ? "/sections/0/blocks/0/parts" : "/sections/0/paragraphs/0";
+    const block = kind === "daily" ? "普通段落" : "重复 重复";
+    const anchor = encodePublicAnchor(pointer, 0, 2);
+    render(<MemoryRouter initialEntries={[`/reports?selection=${encodeURIComponent(anchor)}`]}><WorkbenchSessionProvider>
+      <WorkbenchSelectionAssistant><PublicContentSelection source={source} blocks={new Map([[pointer, block]])}>
+        <p data-report-pointer={pointer}>{block}</p>
+      </PublicContentSelection></WorkbenchSelectionAssistant>
+    </WorkbenchSessionProvider></MemoryRouter>);
+    await screen.findByText("已定位到该版本的原文");
+    fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
+    fireEvent.click(screen.getByRole("button", { name: "放入 AI 助手" }));
+    const dialog = await screen.findByRole("dialog", { name: "小马 AI 检索" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "查看选文原文" }));
+    await within(screen.getByRole("complementary", { name: "小马选文原文" })).findByText(block.slice(0, 2));
+    expect(within(dialog).queryByText(block.slice(0, 2))).toBeNull();
+    const input = within(dialog).getByRole("textbox", { name: "消息" });
+    await waitFor(() => expect((input as HTMLTextAreaElement).disabled).toBe(false));
+    const before = jar.requests(/\/turns$/, "POST").length;
+    fireEvent.change(input, { target: { value: "@检索公开资料 重复" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "发送" }));
+    await within(dialog).findByText(/公开资料的关键词检索结果（未调用回答模型）/, {}, { timeout: 15000 });
+    const answer = within(dialog).getByRole("article", { name: "助手消息" });
+    expect(answer.textContent).toContain("重复 重复");
+    await waitFor(() => expect(within(answer).getAllByRole("link").length).toBeGreaterThanOrEqual(2));
+    const sent = jar.requests(/\/turns$/, "POST").slice(before);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ status: 201, hasCookie: true, hasCsrf: true });
+    const reference = JSON.parse(sent[0].body!).references[0];
+    expect(reference).toMatchObject({ kind: "public_selection", anchor, dailyReportId: `${kind}:${source.id}@${source.version}` });
+    expect(reference).not.toHaveProperty("quote");
+    expect(within(dialog).getAllByRole("link").some(link => link.getAttribute("href")?.includes("selection="))).toBe(true);
+  });
+  it("hands a precise private selection to the floating workspace and completes authenticated HTTP/SSE without sending client quote text", async () => {
+    const mounted = mountWorkbench(`/research?project=${v4.studyId}&session=${v4.sessionId}&job=${v4.reports[0]}`, true);
+    await readyAgent(); await screen.findByRole("article", { name: "结构化报告" });
+    const before = jar.requests(/\/turns$/, "POST").length;
+    expect(selectNestedText()).toBe("📝乙🚀𠀀");
+    // The reader loads notes independently; selection actions stay disabled until it settles.
+    await waitFor(() => expect((screen.getByRole("button", { name: "就这段提问" }) as HTMLButtonElement).disabled).toBe(false));
+    await click("就这段提问");
+    const dialog = await screen.findByRole("dialog", { name: "小马 AI 检索" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "查看选文原文" }));
+    await within(screen.getByRole("complementary", { name: "小马选文原文" })).findByText("📝乙🚀𠀀");
+    expect(within(dialog).queryByText("📝乙🚀𠀀")).toBeNull();
+    expect(jar.requests(/\/turns$/, "POST")).toHaveLength(before);
+    const input = within(dialog).getByRole("textbox", { name: "消息" });
+    await waitFor(() => expect((input as HTMLTextAreaElement).disabled).toBe(false));
+    fireEvent.change(input, { target: { value: "@" } });
+    expect(within(dialog).getByRole("listbox")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.getByRole("dialog", { name: "小马 AI 检索" })).toBe(dialog);
+    expect(within(dialog).queryByRole("listbox")).toBeNull();
+    expect((input as HTMLTextAreaElement).value).toBe("@");
+    fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+    expect(screen.getByRole("dialog", { name: "小马 AI 检索" })).toBe(dialog);
+    fireEvent.change(input, { target: { value: "@检索笔记 中文研究" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "发送" }));
+    await within(dialog).findByText(/离线集成回答：嵌套证据已核对。/, {}, { timeout: 15000 });
+    const sent = jar.requests(/\/turns$/, "POST").slice(before);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ status: 201, hasCookie: true, hasCsrf: true });
+    const payload = JSON.parse(sent[0].body!);
+    expect(payload.references[0]).toMatchObject({ kind: "section", reportId: v4.reports[0], jsonPointer: NESTED_BLOCK });
+    expect(payload.references[0].anchor).toMatch(/^wb-sel:v1\?/);
+    expect(sent[0].body).not.toContain("📝乙🚀𠀀");
+    const cancelMain = vi.spyOn(mounted.state().api, "cancelPending");
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭 AI 检索" }));
+    expect(cancelMain).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "小马 AI 检索" })).toBeNull();
+    expect((await api.session()).member.user_id).toBe(v4.users["owner-a"]);
+  });
   it("authenticates a real local v3 user and renders the untouched PR #111 workspace", async () => {
     const session = await login(v3); expect(session.member.authz_version).toBeUndefined();
     mountWorkbench("/research"); await screen.findByRole("form", { name: "报告请求" });
@@ -189,6 +267,27 @@ describe("Phase 2C live create_app HTTP/SSE full stack", () => {
       sessionStorage.removeItem(keys[0]);
     }
   });
+  it("queries real owner feedback through the assistant with filters and truthful result links", async () => {
+    const source: PublicSource = { kind: "daily", id: golden.daily.day, version: golden.daily.sha256 };
+    const target = { dailyReportId: sourceIdentity(source), anchor: encodePublicAnchor("/sections/0/blocks/1/paragraphs/0", 1, 2) };
+    const own = await api.feedback<{id: string}>("items", "POST", { target, highlightText: "😀", rating: "problem", reason: "other", note: "反馈联调唯一词" }, crypto.randomUUID());
+    mountWorkbench(`/research?project=${v4.studyId}&session=${v4.sessionId}`);
+    await readyAgent();
+    await click("选择技能与引用");
+    fireEvent.click(await screen.findByRole("option", { name: "@查询我的反馈" }));
+    fireEvent.change(screen.getByLabelText("原文或说明关键词"), { target: { value: "反馈联调唯一词" } });
+    fireEvent.change(screen.getByLabelText("评价", { selector: "select" }), { target: { value: "problem" } });
+    fireEvent.change(composer(), { target: { value: "这条反馈目前处理到哪里了？" } });
+    expect((screen.getByLabelText("原文或说明关键词") as HTMLInputElement).value).toBe("反馈联调唯一词");
+    await click("发送");
+    const panel = await screen.findByRole("region", { name: "本人反馈查询结果" }, { timeout: 15000 });
+    expect(within(panel).getByText("反馈联调唯一词")).toBeTruthy();
+    expect(within(panel).getByRole("link", { name: "查看反馈详情" }).getAttribute("href")).toContain(own.id);
+    expect(within(panel).getByRole("link", { name: "查看原文" }).getAttribute("href")).toContain("selection=");
+    const request = jar.requests(/\/turns$/, "POST").at(-1)!;
+    expect(JSON.parse(request.body!)).toMatchObject({ tool: "feedback_lookup", arguments: { query: "反馈联调唯一词", rating: "problem", offset: 0 } });
+    expect(request).toMatchObject({ hasCookie: true, hasCsrf: true });
+  }, 30000);
   it("performs real Notes CRUD, code-point selectors, optimistic versions and 409 conflicts", async () => {
     const { notes } = clients(); const event = noteEvent();
     const created = await notes.upsertItem(event, { idempotencyKey: crypto.randomUUID() }); expect(created.status).toBe("applied");

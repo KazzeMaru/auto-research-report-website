@@ -900,6 +900,13 @@ def _verify_private(db, owner):
         raise OperationError("private_schema_invalid", 4) from None
     with closing(sqlite3.connect(":memory:")) as expected:
         _execute_schema(expected)
+        # Title metadata is an additive live-store migration. Validate its exact
+        # definition when present, while accepting complete pre-title backups.
+        # Never migrate or repair the backup being verified.
+        if "title_origin" in {row[1] for row in db.execute("PRAGMA table_info(agent_sessions)")}:
+            from .session_titles import install_session_titles
+
+            install_session_titles(expected)
 
         def tables(conn):
             return {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}

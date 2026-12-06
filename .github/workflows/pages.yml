@@ -34,6 +34,8 @@ env:
   # This development fork previews selection by default; repository variables can override it.
   # Never enables private sessions or APIs. Other repositories retain the public default.
   VITE_PUBLIC_SELECTION_PREVIEW: ${{ vars.VITE_PUBLIC_SELECTION_PREVIEW || (github.repository == 'KazzeMaru/auto-research-report-website' && 'true' || 'false') }}
+  # Public, in-memory admin UI demo only; never enables authenticated APIs.
+  VITE_ADMIN_PREVIEW: ${{ vars.VITE_ADMIN_PREVIEW || (github.repository == 'KazzeMaru/auto-research-report-website' && 'true' || 'false') }}
   VITE_WORKBENCH_ORIGIN: ${{ vars.VITE_WORKBENCH_ORIGIN }}
   VITE_CHAT_API_URL: ${{ vars.VITE_CHAT_API_URL }}
 

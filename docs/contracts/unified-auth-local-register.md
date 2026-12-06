@@ -207,3 +207,28 @@ PYTHONPATH=server/src python -m research_workbench.operations local-admin disabl
 可用 `--config <私有JSON路径>` 替代 `--data-dir`；provision 支持 `--rotate`、`--daily-limit` 和 `--active-limit`。已存在管理员的普通 provision 安全拒绝，bootstrap 无 --rotate 则幂等返回 exists。operations 轮换会重新激活账号与凭据，清零锁定；bootstrap 轮换保留停用状态，两者均撤销旧会话。disable 拒绝停用最后一位 active 管理员。
 
 operations 生成 `secrets.token_urlsafe(32)` 的 43 字符密码（256 bit 随机熵）；只发布到原子替换的 0600 文件，不输出明文。receipt 保留 `operation`、`username`、`userId`、`authKind`、`isAdmin`、`status`、`rotated`；写密码的操作另含 `passwordOut` 与 `passwordOutMode="0600"`。两种 CLI 均持有 InstanceLock，使用 open_private_directory、O_NOFOLLOW 和数据库 inode pinning；现有账号严格通过 username_norm 定位，普通 local 用户不能提权，同名 GitHub 后续加入不会影响轮换/停用，新 provision 仍拒绝与 GitHub 占名冲突。
+
+
+## 开发验收：本地管理员与静态管理员演示
+
+两种预览互相独立，均不提供生产默认账号。
+
+### 本地真实登录（隔离测试数据）
+
+复用 `local-admin provision` 的账号生成、密码哈希、权限和审计机制，使用现有 HTTP 集成夹具创建隔离数据库；不修改真实用户数据库。需 Linux/WSL、`server[dev]` 开发依赖与同源工作台构建。运行 `node scripts/build-admin-preview.mjs`，记录打印的 `directory`，再执行下方命令。此构建器允许尚未提交的开发代码，只生成临时预览产物（`sourceCommit` 为全零），不修改正式发布构建器要求的干净工作树和来源校验：
+
+```sh
+python server/scripts/preview-admin.py --web-dir /absolute/workbench-build --ready-out /absolute/preview-ready.json
+```
+
+脚本只监听 `127.0.0.1` 随机端口，输出登录地址。账号是 `preview-admin`；密码随机生成，写入终端提示的私有 `admin-password.txt`（0600），不会打印或提交到仓库。普通研究员仍可用测试夹具账号 `owner-a` / `phase2c-local-fixture-password` 对照验收。测试管理员可以真实访问成员管理；普通账号不得读取管理接口。
+
+每次启动创建新的隔离数据库、管理员密码和端口；这不是持久化开发数据库的迁移工具。研究任务与模型返回沿用测试夹具，不能据此宣称已连接真实模型或生成系统。需要持久化管理员时，使用上文正式 `local-admin` 运维命令。密码文件和数据库不得放入公开静态构建目录。
+
+### GitHub Pages：只演示管理员界面
+
+构建开关 `VITE_ADMIN_PREVIEW=true` 在公开构建中启用 `/#/preview/admin`，页面提供“管理员演示（模拟数据）”入口。项目 Pages 路径为 `/<repo>/#/preview/admin`。fork `KazzeMaru/auto-research-report-website` 的工作流默认启用；仓库 Actions 变量 `VITE_ADMIN_PREVIEW=false` 可关闭，其他仓库默认关闭。同源真实工作台构建和快照冻结构建不会启用此演示。
+
+公开演示账号 `preview-admin`、密码 `preview-only` 只是界面演示输入，不是认证凭证，也不创建 `WorkbenchSession`。复用现有 `WorkbenchAdmin` 展示成员与额度、生成队列、用量统计、操作记录及研究记录与存档。修改模拟成员上限/状态可查看界面效果；重置、刷新、离开该页面或退出演示会丢弃内存数据。存档页显示无模拟存档；未提供的邀请、报告读取等操作明确报“未提供模拟数据”，不会转接真实 API。
+
+该演示不模拟整个登录后的个人工作台，不提供真实评论/反馈写入、私域检索或真实模型调用。它没有数据库、后台权限或秘密；无需在仓库放管理员密码。验收全部登录后用户功能，应使用本地真实登录预览。测试要求包括：演示期间零 `/api/`、`/auth/` 请求；普通账号不能访问真实管理 API；真实工作台不启用模拟账号；移动端页面无全局横向溢出。

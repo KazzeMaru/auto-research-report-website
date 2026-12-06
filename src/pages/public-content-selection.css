@@ -112,3 +112,16 @@
 @media (prefers-reduced-motion: reduce) {
   .public-selection-tools { transition: none; animation: none; transform: none; }
 }
+
+/* Source adapters reuse the same rail without wrapping or resizing the public reader. */
+.public-content-selection--external { display: contents; }
+.public-content-selection--external .public-selection-rail[data-placement="right"] {
+  position: fixed;
+  inset-inline-start: auto;
+  inset-block: auto;
+  top: calc(var(--header-height, 72px) + 20px);
+  z-index: 80;
+}
+.public-selection-context { display: block; margin-bottom: 6px; white-space: normal; }
+.public-selection-image { display: block; max-width: 100%; height: auto; margin-bottom: 8px; }
+.public-selection-footer { min-height: 0; flex-shrink: 1; overflow-y: auto; overscroll-behavior: contain; }

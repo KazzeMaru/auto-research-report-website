@@ -26,3 +26,6 @@ engine/build/
 engine/src/*.egg-info/
 .engine-venv/
 .test-producer/
+
+# Isolated local AI preview build
+/dist-ai-auto/

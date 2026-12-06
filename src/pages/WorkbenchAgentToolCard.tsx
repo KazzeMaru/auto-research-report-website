@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import WorkbenchMemoryProposal from "./WorkbenchMemoryProposal";
+import type { NoteLookupPage } from "./agent-note-results";
 import type { Study } from "./workbench-api";
 import type { AgentThinkingPhase, AgentThinkingStatus, AgentUsageSummary, MemberRole, ResearchCard, ResearchDays, RetrievalTraceHit, WorkbenchMemoryProposalProps } from "./workbench-agent-contracts";
 import { THINKING_PHASE_LABELS, RESEARCH_DAYS, normalizeResearchQuery, validResearchQuery, type AgentFailureRecord, type LocalResearchDraft } from "./workbench-agent-state";
@@ -25,6 +26,24 @@ export function RetrievalTraceCard({ hits, sourceArchived, summary, onOpenReport
     </li>)}</ul>
   </details>;
 }
+export function NoteLookupCard({ page, disabled, onNext, onReference }: {
+  page: NoteLookupPage; disabled?: boolean; onNext?: () => void; onReference?: (id: string) => void;
+}) {
+  return <section className="wb-agent-retrieval-card" aria-label="本人笔记检索结果">
+    <h3>本页匹配 {page.returnedNotes} 条笔记</h3>
+    <p className="wb-agent-meta">本页已检查 {page.scannedNotes} 条候选；页数和结果会随笔记更新而变化。</p>
+    {!page.notes.length && <p>{page.hasMore ? "本页没有匹配，仍有笔记尚未检索。" : "本次查询未找到更多匹配笔记。"}</p>}
+    <ul>{page.notes.map(note => <li key={note.noteId}>
+      <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{note.note_markdown || "（此笔记没有补充文字）"}</p>
+      {note.sourceArchived ? <p>原文已归档，仅展示保留的本人笔记。</p> : note.highlight_text && <blockquote style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{note.highlight_text}</blockquote>}
+      {note.textTruncated && <p className="wb-agent-meta">内容较长，本次仅展示部分文本。</p>}
+      {onReference && <button disabled={disabled} onClick={() => onReference(note.noteId)}>引用这条笔记提问</button>}
+    </li>)}</ul>
+    {page.hasMore && onNext && <button disabled={disabled} onClick={onNext}>准备检索下一页</button>}
+    {page.hasMore && <p className="wb-agent-meta">继续检索会准备新的提问，点击发送后才执行。</p>}
+  </section>;
+}
+
 export interface ResearchConfirmCardProps {
   card: ResearchCard | LocalResearchDraft; projects: Study[]; standalone: boolean; memberRole?: MemberRole;
   usage?: AgentUsageSummary | null; busy?: boolean; disabled?: boolean;

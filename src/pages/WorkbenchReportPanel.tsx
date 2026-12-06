@@ -7,7 +7,8 @@ import { AgentApiError, isAgentAbortError, isAgentAuthLoss, type NotesClientLike
   type PrivateNoteUpsertEvent, type ReportPanelTab, type ReportNoteTarget, type ResearchDays, type StructuredReferenceChip,
   type WorkbenchReportPanelAgentProps } from "./workbench-agent-contracts";
 import { parseStructuredReportJsonText, type StructuredReportDocument } from "./workbench-report-model";
-import { ancestorJsonPointers, buildReportTargetPayload, decodeReportSelectionAnchor, type CapturedReportSelection, type HighlightColor } from "./WorkbenchReportSelection";
+import { ancestorJsonPointers, buildReportTargetPayload, decodeReportSelectionAnchor, encodeReportSelectionAnchor, type CapturedReportSelection, type HighlightColor } from "./WorkbenchReportSelection";
+import { useAgentSelection } from "./AgentSelectionContext";
 import { type ReportSectionActionTarget } from "./WorkbenchStructuredReport";
 import WorkbenchReportOutline from "./WorkbenchReportOutline";
 import WorkbenchNotesPanel, { WORKBENCH_NOTES_SOURCE_APP, type WorkbenchNotesPanelProps } from "./WorkbenchNotesPanel";
@@ -84,6 +85,7 @@ function AgentReportReader({ api, available, job, deleted, agent, actions }: {
   api: WorkbenchApi; available: boolean; job: Job; deleted?: boolean;
   agent: WorkbenchReportPanelAgentProps; actions: ReactNode;
 }) {
+  const selectionAssistant = useAgentSelection();
   const id = useId(), reportId = job.reportId ?? job.id;
   const readableUntil = job.userReadableUntil ?? job.reportExpiresAt;
   const timedOut = useReportDeadline(readableUntil, true);
@@ -435,10 +437,13 @@ function AgentReportReader({ api, available, job, deleted, agent, actions }: {
           onSelectionDismiss: () => { quickHighlightRetryRef.current = null; },
           onSelectionIntentReset: () => { quickHighlightRetryRef.current = null; },
           onAskSection, onDeriveResearch, onOpenSectionNotes,
-          onAskSelection: agent.onAskAgentAboutSection ? selection => {
-            if (blocked() || archivedNow()) return;
-            agent.onAskAgentAboutSection?.({ reference: reference(selection.sectionPointer, selection.sectionTitle),
-              promptDraft: `请解释这段选文：${selection.exact}`, quote: selection.exact });
+          onAskSelection: (selectionAssistant || agent.onAskAgentAboutSection) && structuredReport?.version ? selection => {
+            if (blocked() || archivedNow() || agent.memberRole === "viewer") return;
+            const selected: StructuredReferenceChip = { ...reference(selection.blockPointer, selection.sectionTitle),
+              id: identity("selected"), anchor: encodeReportSelectionAnchor(selection.blockPointer, selection.selectors) };
+            if (selectionAssistant) selectionAssistant.openSelection(selected, selection.exact);
+            else agent.onAskAgentAboutSection?.({ reference: selected,
+              promptDraft: "请解释所选内容并核对证据。", quote: selection.exact });
           } : undefined }} />
         : item.id === "outline" ? structuredReport && !effectiveArchived && !effectiveDeleted ? <WorkbenchReportOutline report={structuredReport}
           activeSectionPointer={focusedSectionId} noteCountBySection={noteCountBySection} onJumpToSection={jump}

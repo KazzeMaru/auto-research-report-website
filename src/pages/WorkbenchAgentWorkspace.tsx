@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { FileText, Maximize2, Minimize2, X } from "lucide-react";
 import { WorkbenchError, errorMessage, validId, type Job, type Session, type Study, type WorkbenchApi } from "./workbench-api";
 import { WorkbenchAgentApi } from "./workbench-agent-api";
@@ -27,6 +28,7 @@ import { contentFailure, localizedRequestMessage, type ContentFailure } from "./
 import WorkbenchAgentDialog from "./WorkbenchAgentDialog";
 import WorkbenchAgentProjectSettings from "./WorkbenchAgentProjectSettings";
 import WorkbenchProjectReports from "./WorkbenchProjectReports";
+import type { AgentSelectionDraft } from "./AgentSelectionContext";
 
 export interface WorkbenchAgentReportSlotProps {
   api: WorkbenchApi; available: boolean; job?: Job; jobId?: string; jobs: Job[]; error?: string | ContentFailure; context: string;
@@ -35,6 +37,8 @@ export interface WorkbenchAgentReportSlotProps {
   onFullscreen?: () => void; readerFullscreen?: boolean;
 }
 export interface WorkbenchAgentWorkspaceProps {
+  floating?: boolean; initialSelection?: AgentSelectionDraft;
+  selectionPreviewContainer?: HTMLElement | null;
   api: WorkbenchApi; session: Session; available: boolean; researchSearch: string; onNavigate: (path: string) => void;
   onArchives: () => void; deletedReports: ReadonlySet<string>; onReportDeleted: (id: string) => void;
   onClearMemory?: (listener: () => void) => () => void; notifyAuthRejected?: (error: WorkbenchError) => void;
@@ -60,10 +64,13 @@ export default function WorkbenchAgentWorkspace(props: WorkbenchAgentWorkspacePr
 }
 function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
   const { api, session } = props;
+  const sidebarId = props.floating ? "wb-floating-agent-sidebar" : "wb-agent-sidebar";
+  const readerId = props.floating ? "wb-floating-agent-reader" : "wb-agent-reader";
   const [state, reactDispatch] = useReducer(agentWorkspaceReducer, undefined, createInitialAgentWorkspaceState);
   const current = useRef(state), propsRef = useRef(props); current.current = state; propsRef.current = props;
   const alive = useRef(true), cleared = useRef(false), generation = useRef(0), contextEpoch = useRef(0);
   const readerEpoch = useRef(0);
+  const appliedSelection = useRef<string | null>(null);
   const controllers = useRef(new Map<AbortController, boolean>()), activeHandle = useRef<AgentTurnStreamHandle | null>(null);
   const authLostRef = useRef<(error: AgentApiError | WorkbenchError) => void>(() => undefined);
   const authNotified = useRef(false), routeConversation = useRef<string | undefined>(undefined);
@@ -85,7 +92,7 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [composerNotice, setComposerNotice] = useState("");
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
-  const [defaultReaderOpen, setDefaultReaderOpen] = useState(() => window.innerWidth >= 1440);
+  const [defaultReaderOpen, setDefaultReaderOpen] = useState(() => !props.floating && window.innerWidth >= 1440);
   const readerRef = useRef<HTMLElement>(null);
   const splitRef = useRef<HTMLDivElement>(null), textareaRef = useRef<HTMLTextAreaElement>(null);
   const sidebarRef = useRef<HTMLElement>(null), memoryDrawerRef = useRef<HTMLDivElement>(null), memoryBackdropRef = useRef<HTMLButtonElement>(null);
@@ -232,6 +239,10 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
   };
   useEffect(() => {
     alive.current = true; cleared.current = false; authNotified.current = false;
+    // RESET_ALL also discards the composer reference. Replay its incoming draft
+    // when React reinitializes this lifetime (including StrictMode effect replay).
+    // Ordinary removal, sending and context changes must not reapply the draft.
+    appliedSelection.current = null;
     dispatch({ type: "RESET_ALL" });
     const unsubscribe = props.onClearMemory?.(wipeAllMemory);
     return () => { unsubscribe?.(); alive.current = false; wipeAllMemory(); };
@@ -271,7 +282,11 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
           page.sessions.forEach(item => rows.set(item.sessionId, item)); offset += page.sessions.length;
           if (signal.aborted) throw abortError();
           if (!page.sessions.length || rows.size === before || page.hasMore === false || (page.total !== undefined ? offset >= page.total : !page.hasMore)) return [...rows.values()]; }
-      }, undefined, false).then(sessions => publish({ type: "PATCH", patch: { sessions, sessionsLoading: false } }))
+      }, undefined, false).then(sessions => {
+        const detail = current.current.sessionDetail, summary = sessions.find(item => item.sessionId === detail?.sessionId);
+        publish({ type: "PATCH", patch: { sessions, sessionsLoading: false,
+          ...(detail && summary ? { sessionDetail: { ...detail, title: summary.title } } : {}) } });
+      })
         .catch(error => { if (version === readVersions.current.index) showReadError(error, message => ({ type: "PATCH", patch: { sessionsError: message, sessionsLoading: false } })); }),
     ]);
   }, [api, agentApi, request, dispatch, showReadError]);
@@ -454,8 +469,8 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
         throw new AgentApiError("请先重新读取并确认当前项目的对话。", "context_mismatch", 400, { dispatched: false });
       return selected.activeSessionId;
     }
-    const item = await request(next => agentApi.createSession({ studyId: selected.activeProjectId, title: "新对话", memoryMode: "confirm_first" }, next), signal);
-    dispatch({ type: "PATCH", patch: { activeSessionId: item.sessionId, sessions: [...current.current.sessions, item], sessionDetail: { ...item, messages: [] } } });
+    const item = await request(next => agentApi.createSession({ studyId: selected.activeProjectId, title: "新对话", memoryMode: "confirm_first", reuseEmpty: true }, next), signal);
+    dispatch({ type: "PATCH", patch: { activeSessionId: item.sessionId, sessions: [...current.current.sessions.filter(old => old.sessionId !== item.sessionId), item], sessionDetail: { ...item, messages: [] } } });
     void loadIndex();
     if (navigate) {
       const query = new URLSearchParams(); if (item.studyId) query.set("project", item.studyId); query.set("session", item.sessionId);
@@ -466,9 +481,14 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
     return item.sessionId;
   }
   async function startNewSession(projectId: string | null) {
-    if (!canWrite()) return;
+    if (!canWrite() || writeLock.current) return;
+    const selected = current.current;
+    if (selected.activeProjectId === projectId && (!selected.activeSessionId ||
+      (selected.sessionDetail?.sessionId === selected.activeSessionId && !selected.sessionDetail.messages.length && !selected.activeTurn))) {
+      dispatch({ type: "PATCH", patch: { drawerOpen: false } }); focusComposer(); return;
+    }
     contextChange(); dispatch({ type: "START_NEW_SESSION", projectId }); navigateContext(projectId);
-    await perform(async signal => { await ensureSession(signal); });
+    focusComposer();
   }
   async function updateSettings(patch: Partial<ProjectKnowledgeSettings>) {
     const id = current.current.activeProjectId;
@@ -633,13 +653,41 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
         .finally(() => { if (activeHandle.current === handle) activeHandle.current = null; });
     } catch (error) { onError(error instanceof AgentApiError ? error : new AgentApiError("执行流连接未能确认。", "stream_failed", 0, { failureCategory: "status_unknown" })); }
   }
+  function composerInput(composer: typeof state.composer): CreateAgentTurnInput {
+    return { message: composer.text.trim(), tool: composer.selectedSkill ?? (props.floating && !composer.text.trim().startsWith("@") ? "auto_retrieval" : undefined),
+      ...(composer.selectedSkill === "note_lookup" && composer.noteLookup ? { arguments: { ...composer.noteLookup } } : {}),
+      ...(composer.selectedSkill === "feedback_lookup" ? { arguments: composer.feedbackLookup ? { ...composer.feedbackLookup } : { query: "", offset: 0, limit: 10 } } : {}),
+      references: composer.references.map(item => ({ ...item })) };
+  }
+  function prepareFeedback(callId: string) {
+    const selected = current.current, page = selected.activeTurn?.toolCalls.find(call => call.callId === callId)?.feedbackPage;
+    if (!page?.hasMore || page.nextOffset === null || !canWrite() || isTurnStreaming(selected.activeTurn) || selected.activeTurn?.failure || selected.activeTurn?.resumeUnavailable || turnUncertain() || writeLock.current || selected.composer.text.trim() || selected.composer.references.length) return;
+    dispatch({ type: "COMPOSER", patch: { text: "继续查询我的反馈", selectedSkill: "feedback_lookup", feedbackLookup: { ...page.lookup, offset: page.nextOffset } } });
+    setComposerNotice("已准备下一页反馈；发送后查询，修改问题会从第一页重新查询。");
+    focusComposer();
+  }
+  function prepareNotes(callId: string, noteId?: string) {
+    const selected = current.current, page = selected.activeTurn?.toolCalls.find(call => call.callId === callId)?.notePage;
+    if (!page || !canWrite() || isTurnStreaming(selected.activeTurn) || selected.activeTurn?.failure || selected.activeTurn?.resumeUnavailable || turnUncertain() || writeLock.current || selected.composer.text.trim() || selected.composer.references.length) return;
+    if (noteId) {
+      if (!page.notes.some(note => note.noteId === noteId)) return;
+      dispatch({ type: "ADD_REFERENCE", reference: { id: `note:${noteId}`, kind: "note", label: "我的笔记", noteId } });
+      setComposerNotice("已引用笔记，请输入问题后发送。");
+    } else {
+      if (!page.hasMore || page.nextOffset === null) return;
+      dispatch({ type: "COMPOSER", patch: { text: page.lookup.query ? `继续检索我的笔记：${page.lookup.query}` : "继续检索我的笔记", selectedSkill: "note_lookup",
+        noteLookup: { ...page.lookup, offset: page.nextOffset } } });
+      setComposerNotice("已准备下一页；发送后沿用原关键词，编辑问题或引用会重新开始检索。");
+    }
+    focusComposer();
+  }
   async function sendTurn() {
     const selected = current.current;
     if (!canWrite() || isTurnStreaming(selected.activeTurn) || turnUncertain() || selected.activeTurn?.failure?.category === "status_unknown" || !selected.composer.text.trim()) return;
     if (selected.composer.selectedSkill === "research_query") {
       dispatch({ type: "PATCH", patch: { localDraftResearchCard: { projectId: selected.activeProjectId || "", query: selected.composer.text, days: 30 } } }); return;
     }
-    const input = { message: selected.composer.text.trim(), tool: selected.composer.selectedSkill ?? undefined, references: selected.composer.references.map(item => ({ ...item })) };
+    const input = composerInput(selected.composer);
     await perform(async signal => {
       readVersions.current.detail++;
       const sessionId = await ensureSession(signal);
@@ -654,7 +702,7 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
       dispatch({ type: "TURN_START", turn, userMessage: { messageId: `${turn.turnId}:user`, turnId: turn.turnId, sessionId,
         role: "user", body: input.message, references: input.references, sourceRefs: [], createdAt: new Date().toISOString() } });
       dispatch({ type: "COMPOSER", patch: { text: "", selectedSkill: null, references: [] } });
-      connectTurn(turn);
+      connectTurn(turn); void loadIndex();
     }, error => {
       const sessionId = current.current.activeSessionId, operation = sessionId ? pendingTurnOpRef.current.get(sessionId) : undefined;
       const failure: AgentFailureRecord = { ...agentFailure(error), key: `turn:${sessionId || "new"}`, operationKind: "turn", sessionId: sessionId || undefined, ...(operation ? {
@@ -677,7 +725,7 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
       pendingTurnOpRef.current.delete(sessionId);
       dispatch({ type: "CLEAR_FAILURE", key: `turn:${sessionId}` });
       const composer = current.current.composer;
-      if (JSON.stringify({ message: composer.text.trim(), tool: composer.selectedSkill ?? undefined, references: composer.references }) === operation.requestFingerprint)
+      if (JSON.stringify(composerInput(composer)) === operation.requestFingerprint)
         dispatch({ type: "COMPOSER", patch: { text: "", selectedSkill: null, references: [] } });
       dispatch({ type: "TURN_START", turn, userMessage: current.current.sessionDetail?.messages.some(message => message.turnId === turn.turnId && message.role === "user")
         ? undefined : { messageId: `${turn.turnId}:user`, turnId: turn.turnId, sessionId,
@@ -956,7 +1004,16 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
       : state.reader.knownSections.find(reference => reference.reportId === reportId && reference.reportVersion?.trim())?.reportVersion;
     return { id: `report:${reportId}${reportVersion ? `:${reportVersion}` : ""}`, kind: "report", label: job.query || `报告 #${job.number}`, reportId, reportVersion, studyId: state.activeProjectId || undefined };
   });
-  const readerOpen = state.reader.open || defaultReaderOpen;
+  useEffect(() => {
+    const draft = props.initialSelection;
+    if (!draft || appliedSelection.current === draft.id || !props.available || cleared.current || session.member.role === "viewer") return;
+    if (draft.reference.studyId && draft.reference.studyId !== state.activeProjectId) return;
+    appliedSelection.current = draft.id;
+    dispatch({ type: "ADD_REFERENCE", reference: { ...draft.reference } });
+    setComposerNotice("已放入选文，请输入问题后发送。");
+    focusComposer();
+  }, [props.initialSelection, props.available, session.member.role, state.activeProjectId, dispatch]);
+  const readerOpen = !props.floating && (state.reader.open || defaultReaderOpen);
   const readerDrawer = readerOpen && viewportWidth < 1280;
   useEffect(() => {
     if (!state.memoryDrawerOpen && !state.drawerOpen && !readerDrawer) return;
@@ -999,12 +1056,16 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
   const renameSession = (id: string, title: string) => perform(async signal => { const item = await request(next => agentApi.renameSession(id, title, next), signal); const detail = current.current.sessionDetail;
     dispatch({ type: "PATCH", patch: { sessions: current.current.sessions.map(old => old.sessionId === id ? item : old), ...(detail?.sessionId === id ? { sessionDetail: { ...detail, ...item } } : {}) } }); void loadIndex(); });
   const returnToReportList = () => { setDefaultReaderOpen(true); dispatch({ type: "READER", patch: { jobId: undefined, job: undefined, error: undefined, open: true, fullscreen: false } }); props.onNavigate(pathForReader({}, true)); };
+  const selectionPreview = props.initialSelection && state.composer.references.some(item => item.id === props.initialSelection?.reference.id)
+    ? <details key={props.initialSelection.id} className="wb-agent-selection-preview" open><summary>待提问的选文</summary><blockquote>{props.initialSelection.quote}</blockquote><p className="wb-agent-meta">发送时由服务端核验固定版本。</p></details> : null;
+  const selectionPreviewSlot = props.selectionPreviewContainer === undefined ? selectionPreview
+    : props.selectionPreviewContainer && createPortal(selectionPreview, props.selectionPreviewContainer);
   const sessionReady = !state.activeSessionId || (state.sessionDetail?.sessionId === state.activeSessionId && state.sessionDetail.studyId === state.activeProjectId);
   return <section className={`wb-agent-workspace${state.drawerOpen ? " wb-agent-drawer-open" : ""}`} aria-label="个人 Agent 研究工作区"
     style={{ ...sidebarWidth.style, ...readerWidth.style }} data-reader-open={readerOpen} data-reader-fullscreen={state.reader.fullscreen} data-sidebar-collapsed={sidebarCollapsed && !state.drawerOpen}
     data-mobile-pane={state.reader.mobilePane} data-memory-open={state.memoryDrawerOpen}>
     <button className="wb-agent-drawer-backdrop" hidden={!state.drawerOpen} tabIndex={-1} aria-label="关闭项目抽屉" onClick={() => dispatch({ type: "PATCH", patch: { drawerOpen: false } })} />
-    <aside id="wb-agent-sidebar" ref={sidebarRef} className="wb-agent-sidebar" aria-label="项目与对话" role={state.drawerOpen ? "dialog" : undefined} aria-modal={state.drawerOpen || undefined} tabIndex={-1} inert={state.memoryDrawerOpen || (readerDrawer && !state.drawerOpen) || (viewportWidth < 1024 && !state.drawerOpen)}>
+    <aside id={sidebarId} ref={sidebarRef} className="wb-agent-sidebar" aria-label="项目与对话" role={state.drawerOpen ? "dialog" : undefined} aria-modal={state.drawerOpen || undefined} tabIndex={-1} inert={state.memoryDrawerOpen || (readerDrawer && !state.drawerOpen) || (viewportWidth < 1024 && !state.drawerOpen)}>
       <WorkbenchAgentSessionList state={state} memberRole={session.member.role} disabled={!props.available} busy={busy} collapsed={sidebarCollapsed && !state.drawerOpen} onToggleSidebar={() => setSidebarCollapsed(value => !value)}
         onSearch={searchQuery => dispatch({ type: "PATCH", patch: { searchQuery } })} onToggleProject={projectId => dispatch({ type: "TOGGLE_PROJECT", projectId })}
         onSelectProject={selectProject} onSelectSession={selectSession} onNewSession={id => void startNewSession(id)}
@@ -1019,7 +1080,7 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
         onProjectSettings={id => { if (id !== state.activeProjectId) selectProject(id); setSourcesOpen(true); }}
         onMemory={openMemoryDrawer} onCloseDrawer={() => dispatch({ type: "PATCH", patch: { drawerOpen: false } })} />
     </aside>
-    <WorkbenchWorkspaceResize width={sidebarWidth.width} onChange={sidebarWidth.change} label="调整左侧栏宽度" min={184} max={360} edge="left" unit="px" ariaControls="wb-agent-sidebar" />
+    <WorkbenchWorkspaceResize width={sidebarWidth.width} onChange={sidebarWidth.change} label="调整左侧栏宽度" min={184} max={360} edge="left" unit="px" ariaControls={sidebarId} />
     <div className="wb-agent-split" ref={splitRef} inert={state.drawerOpen || state.memoryDrawerOpen}>
       <main className="wb-agent-main" inert={readerDrawer}>{mobileTabs}
         {Object.entries(confirmedSupersedes).filter(([, sessionId]) => sessionId === state.activeSessionId).map(([callId]) =>
@@ -1029,6 +1090,7 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
           <WorkbenchReportOverview api={readerApi} available={props.available} revision={revision} deletedReports={props.deletedReports}
             onOpen={(_conversation, jobId) => openReport(jobId)} onClose={closeReader} onSource={(conversation, job) => props.onNavigate(researchPath(new URLSearchParams({ conversation, ...(job ? { job } : {}) }).toString()))} onArchives={props.onArchives} /></>}
         <WorkbenchAgentConversation state={state} hidden={params.overview && !overviewDismissed} memberRole={session.member.role} disabled={!props.available || uncertain || !sessionReady} busy={busy} legacyContext={legacyContext}
+          hideReaderToggle={props.floating} hideExamples={props.floating} sidebarId={sidebarId} readerId={readerId}
           knowledgeCount={[projectSettings.use_reports, projectSettings.use_notes, projectSettings.use_public_daily, projectSettings.use_global_memory].filter(Boolean).length} onAvailableSources={() => setSourcesOpen(true)} onRenameTitle={title => state.activeSessionId ? renameSession(state.activeSessionId, title) : Promise.resolve()}
           onOpenReport={openReport} readerOpen={readerOpen} onExample={text => { const deep = text.startsWith("@深度研究 "); dispatch({ type: "COMPOSER", patch: { text: deep ? text.replace(/^@深度研究\s+/, "") : text, selectedSkill: deep ? "research_query" : null } }); focusComposer(); }} onToggleReader={() => {
             if (readerOpen) closeReader();
@@ -1036,6 +1098,7 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
             else dispatch({ type: "READER", patch: { open: true, mobilePane: "reader" } });
           }}
           onToggleDrawer={() => dispatch({ type: "PATCH", patch: { drawerOpen: !state.drawerOpen } })}
+          onNextFeedback={callId => prepareFeedback(callId)} onNextNotes={callId => prepareNotes(callId)} onReferenceNote={(callId, noteId) => prepareNotes(callId, noteId)}
           onRefresh={() => void refreshStatus()} onResend={() => void sendTurn()}
           onRefreshFailure={failure => void refreshStatus(failure.key)}
           onRetryUncertainTurn={sessionId => void retryUncertainTurn(sessionId)}
@@ -1044,15 +1107,15 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
           onPrepareResearch={(draft, card) => void prepareResearch(draft, card)} onConfirmResearch={(card, draft) => void confirmResearch(card, draft)} onRejectResearch={card => void rejectResearch(card)} onRefreshResearch={id => void refreshResearch(id)}
           onStartResearch={(draft, card) => void startResearch(draft, card)}
           memoryProposalProps={proposalProps} renderMemoryProposal={props.renderMemoryProposal} />
-        <div hidden={params.overview && !overviewDismissed} className="wb-agent-composer-slot">{composerNotice && <p role="status" className="wb-agent-composer-notice">{composerNotice}</p>}<WorkbenchAgentComposer composer={state.composer} memberRole={session.member.role} disabled={!props.available || busy || state.sessionLoading || uncertain || !sessionReady}
-          settings={projectSettings}
+        <div hidden={params.overview && !overviewDismissed} className="wb-agent-composer-slot">{selectionPreviewSlot}{composerNotice && <p role="status" className="wb-agent-composer-notice">{composerNotice}</p>}<div className="wb-agent-composer-scroll"><WorkbenchAgentComposer composer={state.composer} memberRole={session.member.role} disabled={!props.available || busy || state.sessionLoading || uncertain || !sessionReady}
+          settings={projectSettings} autoRetrieval={props.floating}
           streaming={isTurnStreaming(state.activeTurn)} textareaRef={textareaRef} reports={reports} sections={state.reader.knownSections}
           onChange={patch => { setComposerNotice(""); dispatch({ type: "COMPOSER", patch }); }} onSelectSkill={skill => {
             dispatch({ type: "COMPOSER", patch: { selectedSkill: skill } });
-          }} onAddReference={reference => dispatch({ type: "ADD_REFERENCE", reference })} onSend={() => void sendTurn()} onCancelTurn={() => void cancelTurn()} /></div>
+          }} onAddReference={reference => dispatch({ type: "ADD_REFERENCE", reference })} onSend={() => void sendTurn()} onCancelTurn={() => void cancelTurn()} /></div></div>
       </main>
-      <WorkbenchWorkspaceResize width={readerWidth.width} onChange={readerWidth.change} label="调整右侧报告栏宽度" min={30} max={62} step={2} shiftStep={5} edge="right" unit="%" containerWidth={() => splitRef.current?.getBoundingClientRect().width || window.innerWidth || 1280} className="wb-agent-reader-resizer" ariaControls="wb-agent-reader" />
-      <section ref={readerRef} className="wb-agent-reader" id="wb-agent-reader" role={readerDrawer ? "dialog" : undefined} aria-modal={readerDrawer || undefined} aria-label="报告阅读面板" tabIndex={-1}>{mobileTabs}<header className="wb-agent-reader-heading" hidden={!!state.reader.jobId}><h2><FileText size={17} aria-hidden="true" />项目报告</h2><div className="wb-agent-actions">
+      <WorkbenchWorkspaceResize width={readerWidth.width} onChange={readerWidth.change} label="调整右侧报告栏宽度" min={30} max={62} step={2} shiftStep={5} edge="right" unit="%" containerWidth={() => splitRef.current?.getBoundingClientRect().width || window.innerWidth || 1280} className="wb-agent-reader-resizer" ariaControls={readerId} />
+      <section ref={readerRef} className="wb-agent-reader" id={readerId} role={readerDrawer ? "dialog" : undefined} aria-modal={readerDrawer || undefined} aria-label="报告阅读面板" tabIndex={-1}>{mobileTabs}<header className="wb-agent-reader-heading" hidden={!!state.reader.jobId}><h2><FileText size={17} aria-hidden="true" />项目报告</h2><div className="wb-agent-actions">
         <button className="wb-agent-icon-button" aria-label={state.reader.fullscreen ? "退出全屏" : "全屏阅读"} title={state.reader.fullscreen ? "退出全屏" : "全屏阅读"} onClick={() => dispatch({ type: "READER", patch: { fullscreen: !state.reader.fullscreen, open: true } })}>{state.reader.fullscreen ? <Minimize2 size={17} aria-hidden="true" /> : <Maximize2 size={17} aria-hidden="true" />}</button>
         <button className="wb-agent-icon-button" aria-label="关闭报告栏" title="关闭报告栏" onClick={closeReader}><X size={18} aria-hidden="true" /></button></div></header>
         {props.renderReportPanel ? props.renderReportPanel(slotProps) : state.reader.jobId ? <WorkbenchReportPanel {...slotProps} onBack={returnToReportList} /> : <WorkbenchProjectReports key={state.activeProjectId || "all"} api={readerApi} projectId={state.activeProjectId} jobs={slotProps.jobs} available={props.available} onOpen={openReport} onDeleted={props.onReportDeleted} />}
