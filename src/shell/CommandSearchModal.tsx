@@ -11,16 +11,17 @@ import { ACLGRAPH_PROBLEMS, formatRepositoryLabel, getAclGraphAnalysisStats, typ
 import { DISTRIBUTED_PARALLEL_PROBLEMS, DISTRIBUTED_PARALLEL_PATH } from "../pages/distributed-parallel";
 
 const pipelineTopicSearchEntry = {
-  id: "pipeline-reordering", title: "流水线重排",
+  id: "pipeline-reordering", title: "流水线优化",
   description: "导引与专题剖析：主机与设备衔接、微批拆分、计算通信跨设备执行、主机与设备协同、设备内算子间流水；执行重叠与流水空泡。",
 };
 const aclGraphDescription = "导引 · 专题剖析：理解图捕获与重放，按核心问题拆解 Research Gap、论文方法与社区 PR。";
 const topicKeywords: Record<string, string> = {
-  "pipeline-reordering": "pipeline reordering overlap async scheduling DBO microbatch NanoFlow Opara FlashOverlap CloudMatrix384 跨设备执行 主机与设备协同 设备内算子间 TTFT TPOT 流水空泡 64145 66052 63483 19716 19909 66465",
+  "pipeline-reordering": "pipeline optimization reordering 流水线重排 overlap async scheduling DBO microbatch NanoFlow Opara FlashOverlap CloudMatrix384 StreamEP StreamInfer 跨设备执行 主机与设备协同 设备内算子间 TTFT TPOT 流水空泡 64145 66052 63483 19716 19909 66465",
   "distributed-inference-control-plane": "distributed inference control plane RIDE ThunderAgent MORI Dynamo Llumnix Ray 分布式推理控制面 放行 恢复 路由 排空",
   "speculative-decoding": "speculative decoding 推测解码 草稿 验证 EAGLE MTP DFlash",
   "distributed-parallel-optimization": "distributed parallel optimization data parallelism tensor parallelism pipeline parallelism expert parallelism context parallelism sequence parallelism DP TP PP EP CP PCP DCP AllReduce AllGather ReduceScatter AllToAll 数据并行 专家并行 专家热点 分布式并行计算优化 跨卡 跨节点 拓扑 通信",
   "kv-quantization": "KV 量化 KV 缓存量化 KV cache quantization",
+  "pd-disaggregation": "PD分离 P/D 分离 Prefill Decode Disaggregation 解耦",
 };
 
 const stageCatalog = [
@@ -263,22 +264,20 @@ export function computeCommandSearchResults({ query, category, topics, days, cat
   return list;
 }
 
-export default function CommandSearchModal({
-  open,
-  onClose,
-  days,
-  catalog,
-}: {
+export interface CommandSearchModalProps {
   open: boolean;
   onClose: () => void;
   days: string[];
   catalog?: Catalog;
-}) {
+  initialQuery?: string;
+}
+
+export default function CommandSearchModal({ open, onClose, days, catalog, initialQuery = "" }: CommandSearchModalProps) {
   const fallbackCatalog = useJson<Catalog>(open && !catalog ? "catalog.json" : undefined);
   const resolvedCatalog = catalog || fallbackCatalog?.data;
   const resolvedDays = days.length ? days : Object.keys(resolvedCatalog?.days || {}).sort().reverse();
   const modIndex = useModSearchIndex(open);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [category, setCategory] = useState<SearchCategory>("all");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);

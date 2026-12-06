@@ -1,8 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import { ArrowUpRight, BookOpen, Menu, PanelRightClose, PanelRightOpen, Sparkles } from "lucide-react";
 import WorkbenchAgentDialog from "./WorkbenchAgentDialog";
 import WorkbenchContentState from "./WorkbenchContentState";
-import type { MemberRole, ResearchCard, WorkbenchMemoryProposalProps } from "./workbench-agent-contracts";
+import type { AgentMessage, MemberRole, ResearchCard, WorkbenchMemoryProposalProps } from "./workbench-agent-contracts";
 import { isTurnStreaming, type AgentFailureRecord, type AgentWorkspaceState, type LocalResearchDraft } from "./workbench-agent-state";
 import WorkbenchAgentMessage from "./WorkbenchAgentMessage";
 import { AgentFailureCard, ResearchConfirmCard, ResearchProgressCard, RetrievalTraceCard, ThinkingPhaseCard } from "./WorkbenchAgentToolCard";
@@ -23,6 +23,13 @@ export interface WorkbenchAgentConversationProps {
   memoryProposalProps: (proposal: NonNullable<AgentWorkspaceState["activeTurn"]>["memoryProposals"][number]) => WorkbenchMemoryProposalProps;
   renderMemoryProposal?: (props: WorkbenchMemoryProposalProps) => ReactNode;
 }
+// Draft edits, streamed deltas and pane widths do not change authoritative history.
+const HistoricalMessages = memo(function HistoricalMessages({ messages, onOpenReport }: {
+  messages?: AgentMessage[]; onOpenReport: WorkbenchAgentConversationProps["onOpenReport"];
+}) {
+  return <div className="wb-agent-messages">{messages?.map(message => <WorkbenchAgentMessage key={message.messageId} message={message} onOpenReport={onOpenReport} />)}</div>;
+});
+
 export default function WorkbenchAgentConversation(props: WorkbenchAgentConversationProps) {
   const { state } = props, turn = state.activeTurn, streaming = isTurnStreaming(turn);
   const [rename, setRename] = useState<string | null>(null);
@@ -47,7 +54,7 @@ export default function WorkbenchAgentConversation(props: WorkbenchAgentConversa
         <div className="wb-agent-examples">{["总结本项目最新报告的关键结论", "@深度研究 探索一个新的研究方向", "对比两份报告的主要发现", "从我的笔记中寻找研究线索"].map(text => <button type="button" key={text} disabled={props.disabled || props.memberRole === "viewer"} onClick={() => props.onExample(text)}><span>{text}</span><ArrowUpRight size={15} aria-hidden="true" /></button>)}</div>
         <span className="wb-agent-meta">点击示例填入输入框，由你决定何时发送</span>
       </div>}
-      <div className="wb-agent-messages">{state.sessionDetail?.messages.map(message => <WorkbenchAgentMessage key={message.messageId} message={message} onOpenReport={props.onOpenReport} />)}</div>
+      <HistoricalMessages messages={state.sessionDetail?.messages} onOpenReport={props.onOpenReport} />
       {turn && <div className="wb-agent-live-turn" aria-label="当前执行">
         {turn.streamState === "connecting" && <p role="status">正在连接助手…</p>}
         {turn.streamState === "reconnecting" && <div className="wb-agent-stream-warning" role="status">连接中断，正在按已接收事件恢复当前执行。请勿重复发送。</div>}

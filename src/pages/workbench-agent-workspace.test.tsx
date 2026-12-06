@@ -230,6 +230,87 @@ function SessionControls() {
 }
 function showResearch(path = "/research") { return render(<MemoryRouter initialEntries={[path]}><WorkbenchSessionProvider><SessionControls /><ResearchWorkbench /></WorkbenchSessionProvider></MemoryRouter>); }
 
+
+
+describe("performance diagnostic: history isolation", () => {
+  it.each([50, 200])("typing with %i historical messages does not render unchanged message bodies", async (count) => {
+    let reads = 0;
+    const messages = Array.from({ length: count }, (_, i) => {
+      const message = { messageId: `history-${i}`, sessionId: "s1", turnId: `history-turn-${i}`, role: "assistant" as const,
+        body: "Synthetic diagnostic history. ".repeat(40), sourceRefs: [], createdAt: stamp };
+      Object.defineProperty(message, "body", { enumerable: true, get: () => { reads++; return "Synthetic diagnostic history. ".repeat(40); } });
+      return message;
+    });
+    vi.spyOn(WorkbenchAgentApi.prototype, "getSession").mockResolvedValue({ ...details.s1, messages });
+    show(); await ready();
+    const input = composer(), first = document.querySelector('[data-message-id="history-0"]');
+    const beforeRequests = fetcher.mock.calls.length;
+    reads = 0; const started = performance.now();
+    for (let i = 1; i <= 20; i++) fireEvent.change(input, { target: { value: "x".repeat(i) } });
+    const elapsed = performance.now() - started;
+    console.log("SITE_PERF " + JSON.stringify({ action: "typing", history: count, events: 20, messageBodyReads: reads, elapsedMs: Math.round(elapsed * 100) / 100 }));
+    expect(document.querySelector('[data-message-id="history-0"]')).toBe(first);
+    expect(input.value).toBe("x".repeat(20));
+    expect(fetcher.mock.calls.length).toBe(beforeRequests);
+    expect(reads).toBe(0);
+  });
+  it("dragging a pane does not render 200 unchanged historical messages", async () => {
+    let reads = 0;
+    const messages = Array.from({ length: 200 }, (_, i) => {
+      const message = { messageId: `history-${i}`, sessionId: "s1", turnId: `history-turn-${i}`, role: "assistant" as const,
+        body: "Synthetic diagnostic history. ".repeat(40), sourceRefs: [], createdAt: stamp };
+      Object.defineProperty(message, "body", { enumerable: true, get: () => { reads++; return "Synthetic diagnostic history. ".repeat(40); } });
+      return message;
+    });
+    vi.spyOn(WorkbenchAgentApi.prototype, "getSession").mockResolvedValue({ ...details.s1, messages });
+    show(); await ready();
+    const separator = screen.getAllByRole("separator")[0];
+    const writes = vi.spyOn(Storage.prototype, "setItem");
+    reads = 0; const started = performance.now();
+    fireEvent.pointerDown(separator, { pointerId: 1, button: 0, clientX: 240 });
+    for (let i = 1; i <= 20; i++) fireEvent.pointerMove(separator, { pointerId: 1, clientX: 240 + i });
+    fireEvent.pointerUp(separator, { pointerId: 1 });
+    console.log("SITE_PERF " + JSON.stringify({ action: "drag", history: 200, events: 20, messageBodyReads: reads, preferenceWrites: writes.mock.calls.length, elapsedMs: Math.round((performance.now() - started) * 100) / 100 }));
+    expect(reads).toBe(0);
+  });
+});
+
+
+describe('Independent performance audit: stable callbacks and history lifecycle',()=>{
+  it('uses the latest navigation prop from an already-rendered history citation',async()=>{
+    details.s1.messages=[{messageId:'audit-citation',sessionId:'s1',turnId:'old',role:'assistant',body:'Audit historical citation',sourceRefs:[],createdAt:stamp,citations:[{reportId:'j2',sectionId:'/sections/2',title:'AUDIT_OPEN_REPORT'}]}];
+    const first=vi.fn(),next=vi.fn();const view=show('/research?project=p1&session=s1',{onNavigate:first,renderReportPanel:reportRenderer});await ready();
+    const row=document.querySelector('[data-message-id="audit-citation"]');fireEvent.change(composer(),{target:{value:'Keep unsent draft'}});
+    view.rerender(<MemoryRouter initialEntries={['/research?project=p1&session=s1']}><Harness overrides={{onNavigate:next,renderReportPanel:reportRenderer}}/></MemoryRouter>);await flush();
+    fireEvent.click(screen.getByRole('button',{name:'AUDIT_OPEN_REPORT'}));expect(first).not.toHaveBeenCalled();expect(next).toHaveBeenCalledTimes(1);
+    const query=new URLSearchParams(next.mock.calls[0][0].split('?')[1]);expect(query.get('project')).toBe('p1');expect(query.get('session')).toBe('s1');expect(query.get('job')).toBe('j2');expect(query.get('section')).toBe('/sections/2');expect(query.get('tab')).toBe('original');expect(document.querySelector('[data-message-id="audit-citation"]')).toBe(row);expect(composer().value).toBe('Keep unsent draft');expect(turnPosts()).toHaveLength(0);
+  });
+  it('re-fetches same-id history revisions and source redaction after leaving and returning to a session',async()=>{
+    const m={messageId:'audit-revision',sessionId:'s1',turnId:'old',role:'assistant' as const,body:'AUDIT_ORIGINAL',sourceRefs:[],createdAt:stamp,citations:[{reportId:'j1',title:'AUDIT_PRIVATE_SOURCE'}]};details.s1.messages=[m];show();await ready();expect(screen.getByText('AUDIT_ORIGINAL')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'A 第二对话'}));await flush();expect(screen.queryByText('AUDIT_ORIGINAL')).toBeNull();details.s1={...details.s1,messages:[{...m,body:'AUDIT_REVISED'}]};
+    fireEvent.click(screen.getByRole('button',{name:'A 第一对话'}));await ready();expect(screen.getByText('AUDIT_REVISED')).toBeTruthy();expect(screen.queryByText('AUDIT_ORIGINAL')).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'A 第二对话'}));await flush();details.s1={...details.s1,messages:[{...m,body:'AUDIT_REVISED',sourceRedacted:true}]};fireEvent.click(screen.getByRole('button',{name:'A 第一对话'}));await ready();expect(screen.queryByText('AUDIT_REVISED')).toBeNull();expect(screen.queryByText('AUDIT_PRIVATE_SOURCE')).toBeNull();expect(screen.getByText(/正文已隐藏/)).toBeTruthy();
+  });
+  it('ignores a late session response while the new project citation opens its current report mapping',async()=>{
+    const late=deferred<Response>();intercept=(path,init)=>path==='/api/agent/sessions/s2'&&(init.method||'GET')==='GET'?late.promise:undefined;
+    jobs.push({...report('j3','p2',3),reportId:'r3'});details.s3.messages=[{messageId:'audit-b',sessionId:'s3',turnId:'old',role:'assistant',body:'AUDIT_CONTEXT_B',sourceRefs:[],createdAt:stamp,citations:[{reportId:'r3',title:'AUDIT_B_REPORT'}]}];
+    show(undefined,{renderReportPanel:reportRenderer});await ready();fireEvent.click(screen.getByRole('button',{name:'A 第二对话'}));await flush();fireEvent.click(screen.getByRole('button',{name:'B 对话'}));await flush();await screen.findByText('AUDIT_CONTEXT_B');
+    await act(async()=>late.resolve(json({...details.s2,messages:[{messageId:'late',sessionId:'s2',turnId:'old',role:'assistant',body:'AUDIT_LATE_WRONG_HISTORY',sourceRefs:[],createdAt:stamp}]})));await flush();expect(screen.queryByText('AUDIT_LATE_WRONG_HISTORY')).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'AUDIT_B_REPORT'}));await flush();const q=new URLSearchParams(screen.getByTestId('location').textContent!.split('?')[1]);expect(q.get('project')).toBe('p2');expect(q.get('session')).toBe('s3');expect(q.get('job')).toBe('j3');expect(turnPosts()).toHaveLength(0);
+  });
+});
+
+
+describe('Independent performance audit: cached history authorization lifetime',()=>{
+  it.each(['account','authz'])('clears cached historical bodies immediately on %s change before new history resolves',async kind=>{
+    details.s1.messages=[{messageId:'audit-private-cache',sessionId:'s1',turnId:'old',role:'assistant',body:'AUDIT_OLD_PRIVATE_CACHED_BODY',sourceRefs:[],createdAt:stamp,citations:[{reportId:'j1',title:'AUDIT_OLD_PRIVATE_REFERENCE'}]}];
+    showResearch('/research?project=p1&session=s1');await ready();expect(screen.getByText('AUDIT_OLD_PRIVATE_CACHED_BODY')).toBeTruthy();const oldRoot=currentWorkspace();
+    const pending=deferred<Response>();intercept=(path,init)=>path==='/api/agent/sessions/s1'&&(init.method||'GET')==='GET'?pending.promise:undefined;
+    const next=kind==='account'?login('owner-b'):login('owner-a',3);serverSession=next;act(()=>sessionState!.acceptSession(next));await flush();
+    expect(currentWorkspace()).not.toBe(oldRoot);expect(oldRoot.isConnected).toBe(false);expect(screen.queryByText('AUDIT_OLD_PRIVATE_CACHED_BODY')).toBeNull();expect(screen.queryByText('AUDIT_OLD_PRIVATE_REFERENCE')).toBeNull();expect(composer().value).toBe('');expect(turnPosts()).toHaveLength(0);
+  });
+});
+
 describe("v3/v4 routing and private workspace lifetime", () => {
   it("renders the real PR #111 workspace for a v3 session", async () => {
     serverSession = login("legacy"); delete serverSession.member.authz_version; delete serverSession.member.role; showResearch();

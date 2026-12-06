@@ -18,6 +18,7 @@ import SloExecutionTopic, { SloExecutionCard } from "./SloExecutionTopic";
 import SpecDecTopic, { SpecDecTopicCard } from "./SpecDecTopic";
 import KvQuantizationTopic, { KvQuantizationTopicCard, kvQuantizationStats } from "./KvQuantizationTopic";
 import EngineeringTopicWorkbench, { EngineeringTopicCard } from "./EngineeringTopicWorkbench";
+import PdDisaggregationTopic, { PdDisaggregationTopicCard, pdStats } from "./PdDisaggregationTopic";
 import InferenceDiagnosisTopic, { InferenceDiagnosisTopicCard } from "./InferenceDiagnosisTopic";
 import DistributedParallelTopic, { DistributedParallelTopicCard } from "./DistributedParallelTopic";
 
@@ -75,6 +76,7 @@ export default function TopicPages({ index, error }: { index?: TopicIndex; error
   const totalTopicPRs = publishedTopics.reduce((sum, t) => {
     if (t.id === "aclgraph") return sum + getAclGraphAnalysisStats().prs;
     if (t.id === "kv-quantization") return sum + kvQuantizationStats.prs;
+    if (t.id === "pd-disaggregation") return sum + pdStats.prs;
     return sum + (t.counts?.total ?? 0);
   }, pipelineStats.prs);
 
@@ -100,6 +102,8 @@ export default function TopicPages({ index, error }: { index?: TopicIndex; error
           <SloExecutionTopic topic={topic} />
         ) : topic.id === "kv-quantization" ? (
           <KvQuantizationTopic topic={topic} />
+        ) : topic.id === "pd-disaggregation" ? (
+          <PdDisaggregationTopic topic={topic} />
         ) : topic.academicPaper && (view !== "report" || !topic.report) ? (
           <TopicAcademicPaper key={topic.academicPaper.version} topic={topic} paper={topic.academicPaper} reportAvailable={index?.schemaVersion === 2 && Boolean(topic.report)} />
         ) : index?.schemaVersion === 2 && topic.report ? (
@@ -145,6 +149,8 @@ export default function TopicPages({ index, error }: { index?: TopicIndex; error
                 <SloExecutionCard key={row.id} topic={row} />
               ) : row.id === "kv-quantization" ? (
                 <KvQuantizationTopicCard key={row.id} topic={row} />
+              ) : row.id === "pd-disaggregation" ? (
+                <PdDisaggregationTopicCard key={row.id} topic={row} />
               ) : row.academicPaper ? (
                 <AcademicPaperCard key={row.id} topic={row} paper={row.academicPaper} />
               ) : row.report && index?.schemaVersion === 2 ? (
