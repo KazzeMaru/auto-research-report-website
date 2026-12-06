@@ -1,5 +1,6 @@
 import PublicContentSelection from "./PublicContentSelection";
-import { projectTopic } from "./public-content-source";
+import PublicNotesDrawer from "./PublicNotesDrawer";
+import { projectTopic, type PublicSelection } from "./public-content-source";
 import { ArrowRight, ArrowUpRight, BookOpen, Download, FileText, GitPullRequest, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -279,6 +280,8 @@ export default function TopicResearchReport({ topic, report, embedded = false }:
   const mode = read === "full" || (!embedded && read !== "brief") ? "full" : "brief";
   const [analysisOpen, setAnalysisOpen] = useState(mode === "full");
   const [historyRequested, setHistoryRequested] = useState(false);
+  const [noteSelection, setNoteSelection] = useState<PublicSelection | null>(null);
+  const [requestedNotes, setRequestedNotes] = useState<string[] | null>(null);
   useEffect(() => {
     if (mode === "full") setAnalysisOpen(true);
   }, [mode]);
@@ -337,7 +340,8 @@ export default function TopicResearchReport({ topic, report, embedded = false }:
     <button type="button" aria-pressed={mode === "brief"} onClick={() => changeMode("brief")}><Sparkles size={14} aria-hidden="true" />快速阅读</button>
   </div>;
   const body = (
-    <PublicContentSelection source={{ kind: "topic", id: topic.id, version: report.version }} blocks={projection}>
+    <PublicContentSelection source={{ kind: "topic", id: topic.id, version: report.version }} blocks={projection}
+      onAddNote={setNoteSelection} onOpenNotes={setRequestedNotes}>
     <div className="survey-layout"><nav className="survey-toc" aria-label="专题报告目录"><span>本报告</span>{toc.map((part, index) => <ReportJump key={part.id} id={part.id} aria-current={query.get("part") === part.id ? "location" : undefined}><small>{String(index + 1).padStart(2, "0")}</small>{part.title}</ReportJump>)}<div className="survey-toc-note">可按研究问题阅读，引用编号可定位到对应来源。</div></nav><article id="survey-paper" tabIndex={-1} className="survey-paper" aria-label="动态报告正文">
       {embedded && <h2>{report.title}</h2>}
       <section id="survey-abstract" tabIndex={-1} className="survey-abstract">
@@ -428,6 +432,9 @@ export default function TopicResearchReport({ topic, report, embedded = false }:
     </article></div>
     </PublicContentSelection>
   );
+  const notesDrawer = <PublicNotesDrawer source={{ kind: "topic", id: topic.id, version: report.version }} selection={noteSelection}
+    onSelectionHandled={() => setNoteSelection(null)}
+    requestedNotes={requestedNotes} onRequestedNotesHandled={() => setRequestedNotes(null)} />;
   const previousRevision = readingSurvey(topic)?.update.previousRevision;
 
   const updateDate = report.changelog[report.changelog.length - 1]?.date;
@@ -473,6 +480,7 @@ export default function TopicResearchReport({ topic, report, embedded = false }:
         <ReportHistory topic={topic} report={report} current={current?.data} embedded requested={historyRequested} />
       </div>
     </details>
+    {notesDrawer}
   </div>;
 
   return <TopicDetailLayout
@@ -492,6 +500,7 @@ export default function TopicResearchReport({ topic, report, embedded = false }:
         <div className="survey-toolbar">{modeSwitch}{downloads}</div><p className="survey-reading-note" role="status">{mode === "brief" ? "速读：保留摘要、路线比较与研究问题；8节分析可逐节展开。".replace("8", String(report.sections.length)) : "精读：展开全部技术分析；可随时单独折叠。"} 引用编号可跳转来源并返回引用位置。</p><p className="survey-artifact-note" role="status">{current?.error ?? (current?.data ? `已核对网页与冻结稿一致 · 修订 ${report.revision} · ${report.version.slice(0, 12)}。下载文件与此版本绑定。` : "正在核对网页内容与冻结稿；核验完成后提供下载。")}</p>
       </div>
       {body}
+      {notesDrawer}
     </div>
   </TopicDetailLayout>;
 }

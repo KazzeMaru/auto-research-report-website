@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import golden from "../../docs/contracts/public-content-selection/golden.json";
 import { capturePublicSelection, decodePublicAnchor, encodePublicAnchor, parseSourceIdentity, projectDaily, projectTopic, publicSelectionPath, resolvePublicSelection, sourceIdentity, type PublicSource } from "./public-content-source";
@@ -107,7 +107,9 @@ it("restores a pinned deep link and passes only server-verified text to feature 
   vi.stubEnv("VITE_WORKBENCH_MODE", "enabled");
   vi.stubEnv("VITE_PUBLIC_SELECTION_PREVIEW", "true"); // The real workbench retains verification.
   const target = { dailyReportId: sourceIdentity(sources.topic), anchor: encodePublicAnchor("/abstract", 2, 3) };
-  const request = vi.fn().mockResolvedValue(new Response(JSON.stringify({ target, highlightText: "😀", projectionVersion: golden.projectionVersion, artifactSha256: "c".repeat(64) }), { status: 200, headers: { "Content-Type": "application/json" } }));
+  const payload = { target, highlightText: "😀", projectionVersion: golden.projectionVersion, artifactSha256: "c".repeat(64) };
+  // The page also lists notes for in-article markers, so every request needs its own Response body.
+  const request = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } })));
   vi.stubGlobal("fetch", request);
   const clearListeners = new Set<() => void>();
   vi.spyOn(sessionModule, "useWorkbenchSession").mockReturnValue({
@@ -134,6 +136,32 @@ it("restores a pinned deep link and passes only server-verified text to feature 
   act(() => clearListeners.forEach(clear => clear()));
   expect(screen.queryByRole("complementary")).toBeNull();
   expect(changed.mock.lastCall![0]).toBeNull();
+});
+
+it("shrinks the selection tools to three floating actions while the notes drawer is open", async () => {
+  vi.stubEnv("VITE_WORKBENCH_MODE", "enabled");
+  const target = { dailyReportId: sourceIdentity(sources.topic), anchor: encodePublicAnchor("/abstract", 2, 3) };
+  const payload = { target, highlightText: "😀", projectionVersion: golden.projectionVersion, artifactSha256: "c".repeat(64) };
+  const request = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } })));
+  vi.stubGlobal("fetch", request);
+  vi.spyOn(sessionModule, "useWorkbenchSession").mockReturnValue({
+    api: new WorkbenchApi(), session: { member: { role: "researcher" } }, onClearMemory: () => () => {},
+  } as unknown as sessionModule.WorkbenchSessionState);
+  render(<MemoryRouter initialEntries={[publicSelectionPath(target)]}>
+    <PublicContentSelection source={sources.topic} blocks={blocks.topic}>
+      <p data-report-pointer="/abstract">摘要😀</p>
+    </PublicContentSelection>
+  </MemoryRouter>);
+  await screen.findByText("已定位到该版本的原文");
+  document.body.classList.add("public-notes-open");
+  const toolbar = await screen.findByRole("toolbar", { name: "选文操作" });
+  expect(toolbar.querySelectorAll("button")).toHaveLength(3);
+  expect(within(toolbar).getByText("添加笔记")).toBeTruthy();
+  expect(within(toolbar).getByText("核验原文")).toBeTruthy();
+  expect(within(toolbar).getByText("复制定位")).toBeTruthy();
+  expect(screen.queryByLabelText("选取的原文")).toBeNull();
+  act(() => document.body.classList.remove("public-notes-open"));
+  await waitFor(() => expect(screen.queryByRole("toolbar", { name: "选文操作" })).toBeNull());
 });
 
 it("keeps compact selections reachable, preserves them on collapse, and clears them on cancel", async () => {

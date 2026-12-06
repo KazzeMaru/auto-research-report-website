@@ -31,7 +31,8 @@ import {
 import "../views/reader.css";
 
 import PublicContentSelection from "./PublicContentSelection";
-import { parsePublicEntryParagraph as parseEntryParagraph, projectDaily, type ParsedPublicRow as ParsedRow } from "./public-content-source";
+import PublicNotesDrawer from "./PublicNotesDrawer";
+import { parsePublicEntryParagraph as parseEntryParagraph, projectDaily, type ParsedPublicRow as ParsedRow, type PublicSelection } from "./public-content-source";
 
 type Part = Report["intro"][number][number];
 
@@ -119,6 +120,8 @@ export default function DailyReportReader({
   const [copiedId, setCopiedId] = useState<string>("");
   const [scrollProgress, setScrollProgress] = useState(0);
   const articleRef = useRef<HTMLElement>(null);
+  const [noteSelection, setNoteSelection] = useState<PublicSelection | null>(null);
+  const [requestedNotes, setRequestedNotes] = useState<string[] | null>(null);
 
   useEffect(() => {
     setSourceFilter("");
@@ -230,8 +233,10 @@ export default function DailyReportReader({
 
   const currentHighlightedSection = activeSection || section || report.sections[0]?.key;
 
+
   return (
-    <PublicContentSelection source={{ kind: "daily", id: day, version: version.sha256 }} blocks={projection}>
+    <PublicContentSelection source={{ kind: "daily", id: day, version: version.sha256 }} blocks={projection}
+      onAddNote={setNoteSelection} onOpenNotes={setRequestedNotes}>
     <div className="reader-v3">
       <div className="reader-progress-track" aria-hidden="true">
         <span style={{ width: `${scrollProgress}%` }} />
@@ -676,6 +681,9 @@ export default function DailyReportReader({
         </article>
       </div>
     </div>
+    <PublicNotesDrawer source={{ kind: "daily", id: day, version: version.sha256 }} selection={noteSelection}
+      onSelectionHandled={() => setNoteSelection(null)}
+      requestedNotes={requestedNotes} onRequestedNotesHandled={() => setRequestedNotes(null)} />
     </PublicContentSelection>
   );
 }
