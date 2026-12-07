@@ -505,9 +505,9 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
                 <button type="button" className="public-notes-back" onClick={() => setFocusGroup(null)}>返回全部笔记</button>
               </div>
             ) : null}
-            {!loading && visibleNotes.length === 0 ? (
+            {!loading && !error && loadedOnce && visibleNotes.length === 0 ? (
               <p className="public-notes-empty">
-                {focusGroup ? "这段内容的笔记已全部删除。" : "这个版本还没有笔记。选中正文文字后点「添加笔记」。"}
+                {focusGroup ? "这段内容的笔记已全部删除。" : "当前没有笔记。选中正文文字后点「添加笔记」。"}
               </p>
             ) : null}
             {truncated && !focusGroup ? <p className="public-notes-empty">笔记较多，仅显示最近 1000 条。</p> : null}

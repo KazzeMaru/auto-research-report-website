@@ -59,3 +59,36 @@ it("keeps preview read-only and mounts within an open native dialog",async () =>
   expect(screen.getByText("公开预览仅展示选文。真实提交请进入工作台。")).toBeTruthy();
   expect(screen.queryByRole("button",{name:"提交反馈"})).toBeNull(); view.unmount();host.remove();
 });
+
+it("keeps the feedback tab reachable without a selection and reads only this source", async () => {
+  const {api}=session();const read=vi.spyOn(api,"feedback").mockResolvedValue({items:[],total:0,countsByState:{active:0,withdrawn:0}});
+  render(<MemoryRouter><SelectionFeedback selection={null} sourceId={sourceIdentity(source)} preview={false}/></MemoryRouter>);
+  const tab=screen.getByRole("button",{name:"打开反馈面板"});
+  expect(read).not.toHaveBeenCalled();fireEvent.click(tab);
+  expect(await screen.findByText(/当前没有反馈/)).toBeTruthy();
+  const args=read.mock.calls[0];expect(args[0]).toBe("items");expect(args[4]?.get("source")).toBe(sourceIdentity(source));
+  fireEvent.click(screen.getByRole("button",{name:"关闭反馈面板"}));expect(tab.isConnected).toBe(true);
+});
+it("shows existing personal feedback and does not mislabel errors as empty", async () => {
+  const {api}=session();const read=vi.spyOn(api,"feedback").mockRejectedValueOnce(new Error("暂时无法连接"));
+  render(<MemoryRouter><SelectionFeedback selection={null} sourceId={sourceIdentity(source)} preview={false}/></MemoryRouter>);
+  fireEvent.click(screen.getByRole("button",{name:"打开反馈面板"}));
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent",expect.stringContaining("暂时无法连接"));
+  expect(screen.queryByText(/当前没有反馈/)).toBeNull();
+  read.mockResolvedValueOnce({items:[{id:"saved",rating:"problem",reason:"factual_error",state:"active",assessment:"pending",updated:"2026-12-08"}],total:1});
+  fireEvent.click(screen.getByRole("button",{name:"重新加载反馈"}));
+  expect(await screen.findByRole("link",{name:"存在问题 · 事实错误"})).toHaveProperty("href",expect.stringContaining("/feedback?id=saved"));
+  expect(screen.queryByText(/当前没有反馈/)).toBeNull();
+});
+it("uses one feedback side tab when an external image editor takes over",async () => {
+  session();
+  function View({external}:{external:boolean}) {return <MemoryRouter>
+    <SelectionFeedback selection={null} sourceId={sourceIdentity(source)} preview={false}/>
+    {external && <SelectionFeedback selection={selection} persistent={false} preview={false}/>}</MemoryRouter>;}
+  const view=render(<View external/>);
+  expect(document.querySelectorAll('.selection-feedback-tab')).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button",{name:"反馈意见"}));await screen.findByLabelText("补充说明");
+  expect(document.querySelectorAll('.selection-feedback-tab')).toHaveLength(1);
+  view.rerender(<View external={false}/>);
+  expect(screen.getByRole("button",{name:"打开反馈面板"})).toBeTruthy();
+});

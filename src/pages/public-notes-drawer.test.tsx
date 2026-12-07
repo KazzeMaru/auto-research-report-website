@@ -263,3 +263,13 @@ it("resizes with keyboard controls and clamps to a narrow viewport",()=>{
   fireEvent.keyDown(handle,{key:"ArrowLeft"});expect(handle.getAttribute("aria-valuenow")).toBe("300");
   Object.defineProperty(window,"innerWidth",{configurable:true,value:original});
 });
+
+it("keeps the notes tab with an explicit empty state, without hiding load failures",async () => {
+  mocks.listItems.mockResolvedValueOnce({items:[],nextCursor:null,hasMore:false});
+  render(<PublicNotesDrawer source={source} selection={null} onSelectionHandled={()=>{}}/>);
+  const tab=screen.getByRole("button",{name:"笔记"});fireEvent.click(tab);
+  expect(await screen.findByText(/当前没有笔记/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"关闭笔记面板"}));expect(tab.isConnected).toBe(true);
+  mocks.listItems.mockRejectedValueOnce(new Error("network"));fireEvent.click(tab);
+  await screen.findByRole("alert");expect(screen.queryByText(/当前没有笔记/)).toBeNull();
+});

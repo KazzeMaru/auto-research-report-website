@@ -176,7 +176,10 @@ export function PageContentFeedback() {
       const root=publicPageRoot();
       if(workbench && route?.startsWith("/topics/") && root instanceof HTMLElement && !root.querySelector("[data-report-pointer]")){
         void published(root).then(({doc,version})=>{
-          if(!controller.signal.aborted) setNotePage({source:{kind:"page",id:doc.page,version},doc,container:root,route,owner});
+          if(!controller.signal.aborted) {
+            setNotePage({source:{kind:"page",id:doc.page,version},doc,container:root,route,owner});
+            setHost(root.matches("dialog,[role=dialog]") ? root : document.body);
+          }
         }).catch(()=>{/* Capture keeps the existing, actionable publication error message. */});
       }
     });
@@ -397,7 +400,7 @@ export function PageContentFeedback() {
   if (!(container instanceof HTMLElement)) return notes;
   return <>{notes}{createPortal(<PublicContentSelection
     onAddNote={workbench && route?.startsWith("/topics/") && candidate && !candidate.media && !candidate.imageUrl && !container.querySelector('[data-report-pointer]') ? setNoteSelection : undefined}
-    source={selected?.selection.source ?? emptySource}
+    source={selected?.selection.source ?? (notePage?.route===route && notePage.owner===owner ? notePage.source : emptySource)}
     blocks={selected?.blocks ?? emptyBlocks}
     external={{container, selection: candidate?.selection ?? null, message: notice,
       context: candidate?.context, media: candidate?.media, imageUrl: candidate?.imageUrl,

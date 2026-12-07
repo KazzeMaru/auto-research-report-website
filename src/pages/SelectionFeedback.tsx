@@ -5,7 +5,7 @@ import { useWorkbenchSession } from "./WorkbenchSession";
 import { loginRouteFor } from "./workbench-navigation";
 import { publicSelectionPath, type PublicSelection } from "./public-content-source";
 import { WorkbenchError, type WorkbenchApi } from "./workbench-api";
-import type { CreationReceipt, Evaluation } from "./content-feedback-types";
+import type { CreationReceipt, Evaluation, FeedbackPage } from "./content-feedback-types";
 import "./content-feedback.css";
 import "./public-notes-drawer.css";
 import "./selection-feedback-drawer.css";
@@ -110,8 +110,39 @@ export function FeedbackSubmission({ api, owner, selection }: {
   </>;
 }
 
+function FeedbackHistory({ api, source }: { api: WorkbenchApi; source: string }) {
+  const [page, setPage] = useState<FeedbackPage>();
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setPage(undefined); setError("");
+    const query = new URLSearchParams({ source, limit: "25", offset: "0" });
+    void api.feedback<FeedbackPage>("items", "GET", undefined, undefined, query, controller.signal)
+      .then(result => {
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(result.items) || !Number.isInteger(result.total) || result.total < 0) throw Error("反馈列表暂不可用，请重试。");
+        setPage(result);
+      }).catch(e => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "反馈加载失败，请重试。"); });
+    return () => controller.abort();
+  }, [api, source, retry]);
+  const labels = { pending: "待评估", needs_evidence: "待补证", accepted: "已采纳", declined: "未采纳" };
+  return <>
+    <p className="public-notes-muted">当前原文下的个人反馈</p>
+    {error ? <p role="alert">{error} <button type="button" onClick={() => setRetry(n => n + 1)}>重新加载反馈</button></p>
+      : !page ? <p role="status">正在加载反馈…</p>
+      : page.total === 0 ? <p className="public-notes-empty">当前没有反馈。选中正文文字后点「反馈意见」。</p>
+      : <><ul className="public-notes-list">{page.items.map(item => <li className="public-notes-item" key={item.id}>
+          <Link to={"/feedback?id=" + encodeURIComponent(item.id)}>{item.rating === "helpful" ? "有帮助" : "存在问题"}{item.reason ? " · " + (reasonLabels[item.reason] ?? item.reason) : ""}</Link>
+          <p className="public-notes-muted">{item.state === "withdrawn" ? "已撤回" : labels[item.assessment]} · {item.updated.slice(0, 10)}</p>
+        </li>)}</ul>{page.total > page.items.length && <p>最近显示 {page.items.length} 条，共 {page.total} 条。</p>}</>}
+    <p><Link to="/feedback">查看我的全部反馈</Link></p>
+  </>;
+}
+
 type SelectionFeedbackProps = {
   selection: PublicSelection | null; preview: boolean; disabled?: boolean; onOpened?: () => void;
+  sourceId?: string; persistent?: boolean;
 };
 
 export function SelectionFeedback(props: SelectionFeedbackProps) {
@@ -121,12 +152,15 @@ export function SelectionFeedback(props: SelectionFeedbackProps) {
   return <SelectionFeedbackDrawer key={JSON.stringify([member?.user_id, member?.authz_version, member?.role, member?.read_only, props.preview])} {...props} />;
 }
 
-function SelectionFeedbackDrawer({ selection, preview, disabled = false, onOpened }: SelectionFeedbackProps) {
+function SelectionFeedbackDrawer({ selection, preview, disabled = false, onOpened, sourceId, persistent = true }: SelectionFeedbackProps) {
   const state = useWorkbenchSession();
   const id = useId();
   const [draft, setDraft] = useState<PublicSelection | null>(null);
   const [open, setOpen] = useState(false);
+  const [tabOwner, setTabOwner] = useState<string | null>(null);
   const [host, setHost] = useState<Element | null>(null);
+  useEffect(() => { setHost(root.current?.closest('dialog[open]') ?? document.body); }, []);
+  const root = useRef<HTMLDivElement | null>(null);
   const panel = useRef<HTMLElement | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const tab = useRef<HTMLButtonElement | null>(null);
@@ -146,7 +180,7 @@ function SelectionFeedbackDrawer({ selection, preview, disabled = false, onOpene
   }, [host]);
   useEffect(() => {
     setDraft(null); setOpen(false);
-    return state?.onClearMemory?.(() => { setOpen(false); setDraft(null); });
+    return state?.onClearMemory?.(() => { setOpen(false); setDraft(null); setTabOwner(null); document.dispatchEvent(new CustomEvent("public-feedback-release", { detail: id })); });
   }, [state?.api, state?.onClearMemory]);
   useEffect(() => {
     if (!open) return;
@@ -173,26 +207,34 @@ function SelectionFeedbackDrawer({ selection, preview, disabled = false, onOpene
       }
     };
   }, [open]);
-  function show(next: PublicSelection) {
+  function show(next: PublicSelection | null) {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setHost(trigger.current?.closest('dialog[open]') ?? document.body);
+    setHost(root.current?.closest('dialog[open]') ?? document.body);
     setDraft(next); setOpen(true);
     document.dispatchEvent(new CustomEvent("public-feedback-open", { detail: id }));
     onOpened?.();
   }
   useEffect(() => {
     const other = (event: Event) => {
-      if ((event as CustomEvent<string>).detail !== id) { restoreFocus.current = false; setOpen(false); }
+      const owner = (event as CustomEvent<string>).detail;
+      setTabOwner(owner);
+      if (owner !== id) { restoreFocus.current = false; setOpen(false); }
     };
+    const release = (event: Event) => setTabOwner(owner => owner === (event as CustomEvent<string>).detail ? null : owner);
     document.addEventListener("public-feedback-open", other);
-    return () => document.removeEventListener("public-feedback-open", other);
+    document.addEventListener("public-feedback-release", release);
+    return () => {
+      document.removeEventListener("public-feedback-open", other);
+      document.removeEventListener("public-feedback-release", release);
+      document.dispatchEvent(new CustomEvent("public-feedback-release", { detail: id }));
+    };
   }, [id]);
-  return <div className="selection-feedback">
+  return <div ref={root} className="selection-feedback">
     {selection && <button ref={trigger} type="button" disabled={disabled} aria-expanded={open} aria-controls={id}
       onClick={() => show(selection)}>反馈意见</button>}
-    {draft && host && createPortal(<div data-selection-ignore="true" onKeyUp={event => event.stopPropagation()}>
-      {!open && <button ref={tab} type="button" className="public-notes-tab selection-feedback-tab"
-        aria-label="继续编辑反馈" aria-controls={id} aria-expanded={false} onClick={() => show(draft)}>反馈</button>}
+    {host && (persistent || draft) && createPortal(<div data-selection-ignore="true" onKeyUp={event => event.stopPropagation()}>
+      {(!tabOwner || tabOwner === id) && <button ref={tab} type="button" className="public-notes-tab selection-feedback-tab"
+        aria-label={draft ? "继续编辑反馈" : "打开反馈面板"} aria-controls={id} aria-expanded={open} onClick={() => open ? setOpen(false) : show(draft)}>反馈</button>}
       <aside ref={panel} id={id} className="public-notes-drawer selection-feedback-drawer" data-open={open}
         style={{ width: displayedWidth }} role="dialog" aria-labelledby={id + "-title"} aria-hidden={!open} inert={!open}>
         <div className="public-notes-resizer" role="separator" tabIndex={0} aria-label="调整反馈面板宽度"
@@ -210,13 +252,16 @@ function SelectionFeedbackDrawer({ selection, preview, disabled = false, onOpene
             event.preventDefault(); changeWidth(event.key === "Home" ? 380 : event.key === "End" ? limit : displayedWidth + (event.key === "ArrowLeft" ? 32 : -32));
           }} />
         <header className="public-notes-head">
-          <div><strong id={id + "-title"}>原文反馈</strong><small>评价与原文一同提交</small></div>
+          <div><strong id={id + "-title"}>原文反馈</strong><small>{draft ? "评价与原文一同提交" : "仅本人可见"}</small></div>
           <button ref={closeButton} type="button" className="public-notes-close" aria-label="关闭反馈面板" onClick={() => setOpen(false)}>×</button>
         </header>
         <div className="public-notes-body">
-          <h3>选取的原文</h3><blockquote aria-label="反馈对应的原文">{draft.highlightText}</blockquote>
+          {draft && <><h3>选取的原文</h3><blockquote aria-label="反馈对应的原文">{draft.highlightText}</blockquote></>}
           {preview ? <p>公开预览仅展示选文。真实提交请进入工作台。</p>
-            : !state?.session ? <Link to={loginRouteFor(publicSelectionPath(draft.target))}>登录后反馈</Link>
+            : !state?.session ? <Link to={loginRouteFor(draft ? publicSelectionPath(draft.target) : "/feedback")}>登录后反馈</Link>
+            : !draft ? (open && (sourceId || selection?.target.dailyReportId)
+              ? <FeedbackHistory api={state.api} source={(sourceId || selection?.target.dailyReportId)!} />
+              : open ? <p>请先打开一份原文，查看对应反馈。</p> : null)
             : state.session.member.role === "viewer" || state.session.member.read_only ? <p>当前账号仅可查看。</p>
             : <FeedbackSubmission key={JSON.stringify([draft.target.dailyReportId, draft.target.anchor])}
                 api={state.api} owner={state.session.member.user_id} selection={draft} />}

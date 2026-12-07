@@ -224,7 +224,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
                 {active && (!external || external.allowAI) && <PublicSelectionAIAction selection={active} disabled={!panelOpen}
                   onPrepared={() => { if (railWidth === null) setCompactExpanded(false); }} />}
             </>}
-            <SelectionFeedback key={identity} selection={active} preview={!workbenchEnabled} disabled={!panelOpen}
+            <SelectionFeedback key={identity} sourceId={identity} persistent={!external || !external.container.querySelector("[data-report-pointer]")} selection={active} preview={!workbenchEnabled} disabled={!panelOpen}
               onOpened={() => setCompactExpanded(false)} />
           </div>
           {external?.imageUrl && /^https?:\/\//.test(external.imageUrl) && <a href={external.imageUrl} target="_blank" rel="noreferrer">查看原图</a>}
