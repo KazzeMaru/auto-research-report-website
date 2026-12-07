@@ -170,4 +170,3 @@
 .public-notes-drawer .wb-structured-block { margin-inline:0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .public-notes-drawer textarea, .public-notes-drawer input { max-width:100%; box-sizing:border-box; }
 .public-notes-drawer .wb-selection-colors, .public-notes-group { flex-wrap:wrap; }
-.public-notes-drawer .wb-hl-yellow { background:#ffeb3b; color:#463b00; border-color:#d4ae00; }
