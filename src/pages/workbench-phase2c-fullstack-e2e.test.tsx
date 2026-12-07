@@ -178,7 +178,10 @@ describe("Phase 2C live create_app HTTP/SSE full stack", () => {
     expect(cancelMain).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog", { name: "小马 AI 检索" })).toBeNull();
     expect((await api.session()).member.user_id).toBe(v4.users["owner-a"]);
-  });
+  // This journey mounts the reader and floating workspace, reads authenticated
+  // sources, streams a real turn and rechecks the session. Match the existing
+  // 30-second budget for other multi-request HTTP/SSE journeys on shared CI.
+  }, 30000);
   it("authenticates a real local v3 user and renders the untouched PR #111 workspace", async () => {
     const session = await login(v3); expect(session.member.authz_version).toBeUndefined();
     mountWorkbench("/research"); await screen.findByRole("form", { name: "报告请求" });
