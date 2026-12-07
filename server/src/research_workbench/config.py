@@ -526,13 +526,26 @@ def authentication_config(config, environment=None):
     from .auth import AuthConfig
 
     env = os.environ if environment is None else environment
+    policy_path = config.data_dir / "read-only-users.json"
+    policy = []
+    if policy_path.exists() or policy_path.is_symlink():
+        policy = json.loads(read_private_file(policy_path, max_bytes=65536))
+        if not isinstance(policy, list) or any(not isinstance(v, str) for v in policy):
+            raise ValueError("invalid read-only account policy")
     result = AuthConfig(
         workbench_origin=config.origin,
+        local_only=flag(env.get("WORKBENCH_LOCAL_ONLY", "0")),
+        read_only_user_ids=frozenset(policy)
+        | frozenset(
+            filter(
+                None, (v.strip() for v in env.get("WORKBENCH_READ_ONLY_USER_IDS", "").split(","))
+            )
+        ),
         github_client_id=env.get("WORKBENCH_GITHUB_CLIENT_ID", ""),
         github_client_secret=env.get("WORKBENCH_GITHUB_CLIENT_SECRET", ""),
-        bootstrap_github_id=integer(
-            env.get("WORKBENCH_BOOTSTRAP_GITHUB_ID"), "bootstrap_github_id", 1, 2**63 - 1
-        ),
+        bootstrap_github_id=None
+        if flag(env.get("WORKBENCH_LOCAL_ONLY", "0"))
+        else integer(env.get("WORKBENCH_BOOTSTRAP_GITHUB_ID"), "bootstrap_github_id", 1, 2**63 - 1),
         development_http=config.allow_loopback_http and config.origin.startswith("http://"),
         session_absolute_seconds=integer(
             env.get("WORKBENCH_SESSION_ABSOLUTE_SECONDS", str(7 * 86400)),
