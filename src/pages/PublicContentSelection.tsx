@@ -186,7 +186,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
       const url = new URL(window.location.href);
       url.hash = publicSelectionPath(target); url.search = "";
       await navigator.clipboard.writeText(url.href);
-      if (token === generation.current) setMessage("原文链接已复制");
+      if (token === generation.current) setMessage("选文链接已复制");
     } catch { if (token === generation.current) setMessage("复制失败，请允许剪贴板访问后重试"); }
   }
   const login = workbenchLoginEntry(import.meta.env.VITE_WORKBENCH_ORIGIN);
@@ -218,19 +218,21 @@ export default function PublicContentSelection({ source, blocks, children, onSel
           {external?.context && <small className="public-selection-context">{external.context}</small>}
           <div className="public-selection-actions" role="group" aria-label="选文操作">
             {toolsContent?.selection && <>
-              <button type="button" aria-label="复制原文链接" disabled={!panelOpen} onClick={() => active && void copy(active.target)}>复制原文链接</button>
+              <button type="button" aria-label="复制选文链接" disabled={!panelOpen} onClick={() => active && void copy(active.target)}>复制选文链接</button>
                 {active && onAddNote && <button type="button" disabled={!panelOpen || !workbenchEnabled} onClick={() => { onAddNote(active); setCompactExpanded(false); }}>添加笔记</button>}
                 {active && (!external || external.allowAI) && <PublicSelectionAIAction selection={active} disabled={!panelOpen}
                   onPrepared={() => { if (railWidth === null) setCompactExpanded(false); }} />}
+                {active && <SelectionFeedback key={identity + active.target.anchor + (state?.session?.member?.user_id ?? "")} selection={active} preview={!workbenchEnabled} disabled={!panelOpen} />}
             </>}
+            <div className="public-selection-secondary-actions">
             {railWidth === null && <button type="button" disabled={!panelOpen} onClick={collapse}>收起</button>}
             <button type="button" disabled={!panelOpen} onClick={dismiss}>取消</button>
+            </div>
           </div>
           {external?.imageUrl && /^https?:\/\//.test(external.imageUrl) && <a href={external.imageUrl} target="_blank" rel="noreferrer">查看原图</a>}
           {external?.additionalActions}
           {external && active && !workbenchEnabled && login && <a href={new URL(login).origin + "/#" + publicSelectionPath(active.target)}>去工作台反馈</a>}
-          {active && <SelectionFeedback key={identity + active.target.anchor + (state?.session?.member?.user_id ?? "")} selection={active} preview={!workbenchEnabled} />}
-          {previewOnly && <p>选文预览：可复制原文链接；保存笔记和提交反馈需进入工作台。</p>}
+          {previewOnly && <p>选文预览：可复制选文链接；保存笔记和提交反馈需进入工作台。</p>}
           <p role="status">{toolsContent?.message}</p>
         </div>
       </aside>

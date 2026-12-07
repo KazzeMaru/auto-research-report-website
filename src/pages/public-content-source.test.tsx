@@ -126,7 +126,7 @@ it("restores a pinned deep link without a manual verification step", async () =>
   expect(window.getSelection()!.toString()).toBe("😀");
   fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
   expect(screen.queryByRole("button", { name: "核验原文" })).toBeNull();
-  expect(screen.getByRole("button", { name: "复制原文链接" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "复制选文链接" })).toBeTruthy();
   expect(request).not.toHaveBeenCalled();
   const text = container.querySelector("p[data-report-pointer]")!.firstChild!;
   select(text, 0, text, 1); fireEvent.pointerUp(text.parentElement!);
@@ -148,9 +148,9 @@ it("keeps notes in the unified selection panel alongside existing actions", asyn
   await screen.findByText("已定位到该版本的原文");
   fireEvent.click(screen.getByRole("button",{name:"展开选文面板"}));
   const panel=screen.getByRole("complementary",{name:"原文选取"});
-  expect(within(panel).getByRole("button",{name:"反馈"})).toBeTruthy();
+  expect(within(panel).getByRole("button",{name:"反馈意见"})).toBeTruthy();
   expect(within(panel).queryByRole("button",{name:"核验原文"})).toBeNull();
-  expect(within(panel).getByRole("button",{name:"复制原文链接"})).toBeTruthy();
+  expect(within(panel).getByRole("button",{name:"复制选文链接"})).toBeTruthy();
   fireEvent.click(within(panel).getByRole("button",{name:"添加笔记"}));
   expect(add).toHaveBeenCalledWith(expect.objectContaining({target,highlightText:"😀"}));
   fireEvent.click(screen.getByRole("button",{name:"展开选文面板"}));
@@ -195,13 +195,13 @@ it("keeps an unsent explanation while the same selection is collapsed, and clear
   const paragraph = container.querySelector("[data-report-pointer]")!;
   const highlight = () => { select(paragraph.firstChild!, 0, paragraph.firstChild!, 2); fireEvent.pointerUp(paragraph); };
   const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
-  highlight(); click("展开选文面板"); click("反馈");
+  highlight(); click("展开选文面板"); click("反馈意见");
   const note = await screen.findByLabelText("补充说明");
   fireEvent.change(note, {target:{value:"还有一个问题"}});
   fireEvent.keyUp(note, {key:"ArrowLeft", shiftKey:true});
-  click("反馈"); click("反馈"); click("收起"); click("展开选文面板");
+  click("反馈意见"); click("反馈意见"); click("收起"); click("展开选文面板");
   expect((screen.getByLabelText("补充说明") as HTMLTextAreaElement).value).toBe("还有一个问题");
-  click("取消"); highlight(); click("展开选文面板"); click("反馈");
+  click("取消"); highlight(); click("展开选文面板"); click("反馈意见");
   expect(((await screen.findByLabelText("补充说明")) as HTMLTextAreaElement).value).toBe("");
 });
 it("daily rendering preserves original paragraph indexes after moving source rows", () => {
@@ -262,8 +262,8 @@ it("public preview captures and replays pinned selections without sessions or ve
   expect(screen.getByLabelText("选取的原文").textContent).toBe("😀");
   expect(screen.getByText(/选文预览：/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "核验原文" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "复制原文链接" }));
-  await screen.findByText("原文链接已复制");
+  fireEvent.click(screen.getByRole("button", { name: "复制选文链接" }));
+  await screen.findByText("选文链接已复制");
   const url = new URL(writeText.mock.calls[0][0]);
   expect(url.hash).toContain(topic.version);
   expect(url.search).toBe("");

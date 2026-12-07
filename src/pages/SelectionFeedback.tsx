@@ -107,12 +107,12 @@ export function FeedbackSubmission({ api, owner, selection }: {
   </>;
 }
 
-export function SelectionFeedback({ selection, preview }: { selection: PublicSelection; preview: boolean }) {
+export function SelectionFeedback({ selection, preview, disabled = false }: { selection: PublicSelection; preview: boolean; disabled?: boolean }) {
   const state = useWorkbenchSession();
   const [panel, setPanel] = useState<"initial" | "open" | "closed">("initial");
   const open = panel === "open";
   return <div className="selection-feedback">
-    <button type="button" aria-expanded={open} onClick={() => setPanel(open ? "closed" : "open")}>反馈</button>
+    <button type="button" disabled={disabled} aria-expanded={open} onClick={() => setPanel(open ? "closed" : "open")}>反馈意见</button>
     {panel !== "initial" && <div hidden={!open}>{preview ? <p>公开预览仅展示选文。真实提交请进入工作台。</p>
       : !state?.session ? <Link to={loginRouteFor(publicSelectionPath(selection.target))}>登录后反馈</Link>
       : state.session.member.role === "viewer" ? <p>当前账号仅可查看。</p>

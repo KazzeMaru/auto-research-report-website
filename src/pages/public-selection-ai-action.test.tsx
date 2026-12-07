@@ -15,7 +15,7 @@ it("prepares a fixed page reference only after a click, keeping quote separate",
   const openSelection = vi.fn(), onPrepared = vi.fn();
   render(<AgentSelectionProvider value={{openSelection}}><PublicSelectionAIAction selection={selection} onPrepared={onPrepared}/></AgentSelectionProvider>);
   expect(openSelection).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", {name: "放入 AI 助手"}));
+  fireEvent.click(screen.getByRole("button", {name: "放入AI助手"}));
   const [reference, quote] = openSelection.mock.calls[0];
   expect(reference).toEqual({id: expect.any(String), kind: "public_selection", label: "专题选文", ...selection.target});
   expect(quote).toBe("甲😀");
