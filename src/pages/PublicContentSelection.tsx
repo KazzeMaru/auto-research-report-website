@@ -222,8 +222,9 @@ export default function PublicContentSelection({ source, blocks, children, onSel
                 {active && onAddNote && <button type="button" disabled={!panelOpen || !workbenchEnabled} onClick={() => { onAddNote(active); setCompactExpanded(false); }}>添加笔记</button>}
                 {active && (!external || external.allowAI) && <PublicSelectionAIAction selection={active} disabled={!panelOpen}
                   onPrepared={() => { if (railWidth === null) setCompactExpanded(false); }} />}
-                {active && <SelectionFeedback key={identity + active.target.anchor + (state?.session?.member?.user_id ?? "")} selection={active} preview={!workbenchEnabled} disabled={!panelOpen} />}
             </>}
+            <SelectionFeedback key={identity} selection={active} preview={!workbenchEnabled} disabled={!panelOpen}
+              onOpened={() => setCompactExpanded(false)} />
             <div className="public-selection-secondary-actions">
             {railWidth === null && <button type="button" disabled={!panelOpen} onClick={collapse}>收起</button>}
             <button type="button" disabled={!panelOpen} onClick={dismiss}>取消</button>

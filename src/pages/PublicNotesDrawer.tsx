@@ -219,6 +219,13 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
     if (selection) onSelectionHandled();
   }, [selection, onSelectionHandled]);
 
+  // Feedback and notes share the right reading edge, but keep independent drafts.
+  useEffect(() => {
+    const feedbackOpened = () => { restoreFocus.current = false; setOpen(false); };
+    document.addEventListener("public-feedback-open", feedbackOpened);
+    return () => document.removeEventListener("public-feedback-open", feedbackOpened);
+  }, []);
+
   // Outside clicks collapse the panel, preserving the editor and its unsaved draft.
   useEffect(() => {
     if (!open) return;

@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { useWorkbenchSession } from "./WorkbenchSession";
 import { loginRouteFor } from "./workbench-navigation";
@@ -6,6 +7,8 @@ import { publicSelectionPath, type PublicSelection } from "./public-content-sour
 import { WorkbenchError, type WorkbenchApi } from "./workbench-api";
 import type { CreationReceipt, Evaluation } from "./content-feedback-types";
 import "./content-feedback.css";
+import "./public-notes-drawer.css";
+import "./selection-feedback-drawer.css";
 
 export const reasonLabels: Record<string, string> = {
   clear: "讲解清楚", well_supported: "证据充分", factual_error: "事实错误",
@@ -107,15 +110,118 @@ export function FeedbackSubmission({ api, owner, selection }: {
   </>;
 }
 
-export function SelectionFeedback({ selection, preview, disabled = false }: { selection: PublicSelection; preview: boolean; disabled?: boolean }) {
+type SelectionFeedbackProps = {
+  selection: PublicSelection | null; preview: boolean; disabled?: boolean; onOpened?: () => void;
+};
+
+export function SelectionFeedback(props: SelectionFeedbackProps) {
   const state = useWorkbenchSession();
-  const [panel, setPanel] = useState<"initial" | "open" | "closed">("initial");
-  const open = panel === "open";
+  const member = state?.session?.member;
+  // A different account or changed permissions must never inherit an editor draft.
+  return <SelectionFeedbackDrawer key={JSON.stringify([member?.user_id, member?.authz_version, member?.role, member?.read_only, props.preview])} {...props} />;
+}
+
+function SelectionFeedbackDrawer({ selection, preview, disabled = false, onOpened }: SelectionFeedbackProps) {
+  const state = useWorkbenchSession();
+  const id = useId();
+  const [draft, setDraft] = useState<PublicSelection | null>(null);
+  const [open, setOpen] = useState(false);
+  const [host, setHost] = useState<Element | null>(null);
+  const panel = useRef<HTMLElement | null>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const tab = useRef<HTMLButtonElement | null>(null);
+  const closeButton = useRef<HTMLButtonElement | null>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const restoreFocus = useRef(true);
+  const [width, setWidth] = useState(380);
+  const [viewport, setViewport] = useState(() => typeof window === "undefined" ? 1024 : window.innerWidth);
+  const resize = useRef<{ id: number; x: number; width: number } | null>(null);
+  const limit = Math.min(960, viewport), minimum = Math.min(320, limit);
+  const displayedWidth = Math.max(minimum, Math.min(width, limit));
+  const changeWidth = (next: number) => setWidth(Math.max(minimum, Math.min(limit, next)));
+  useEffect(() => {
+    const measure = () => setViewport(host instanceof HTMLDialogElement ? host.clientWidth : window.innerWidth);
+    measure(); window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [host]);
+  useEffect(() => {
+    setDraft(null); setOpen(false);
+    return state?.onClearMemory?.(() => { setOpen(false); setDraft(null); });
+  }, [state?.api, state?.onClearMemory]);
+  useEffect(() => {
+    if (!open) return;
+    restoreFocus.current = true;
+    closeButton.current?.focus({ preventScroll: true });
+    const outside = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node) || panel.current?.contains(target) || trigger.current?.contains(target) || tab.current?.contains(target)) return;
+      restoreFocus.current = false; setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault(); event.stopPropagation(); setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", escape, true);
+      if (restoreFocus.current) {
+        const target = returnFocus.current;
+        if (target?.isConnected && !target.closest('[inert]')) target.focus({ preventScroll: true });
+        else tab.current?.focus({ preventScroll: true });
+      }
+    };
+  }, [open]);
+  function show(next: PublicSelection) {
+    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setHost(trigger.current?.closest('dialog[open]') ?? document.body);
+    setDraft(next); setOpen(true);
+    document.dispatchEvent(new CustomEvent("public-feedback-open", { detail: id }));
+    onOpened?.();
+  }
+  useEffect(() => {
+    const other = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== id) { restoreFocus.current = false; setOpen(false); }
+    };
+    document.addEventListener("public-feedback-open", other);
+    return () => document.removeEventListener("public-feedback-open", other);
+  }, [id]);
   return <div className="selection-feedback">
-    <button type="button" disabled={disabled} aria-expanded={open} onClick={() => setPanel(open ? "closed" : "open")}>反馈意见</button>
-    {panel !== "initial" && <div hidden={!open}>{preview ? <p>公开预览仅展示选文。真实提交请进入工作台。</p>
-      : !state?.session ? <Link to={loginRouteFor(publicSelectionPath(selection.target))}>登录后反馈</Link>
-      : state.session.member.role === "viewer" ? <p>当前账号仅可查看。</p>
-      : <FeedbackSubmission api={state.api} owner={state.session.member.user_id} selection={selection} />}</div>}
+    {selection && <button ref={trigger} type="button" disabled={disabled} aria-expanded={open} aria-controls={id}
+      onClick={() => show(selection)}>反馈意见</button>}
+    {draft && host && createPortal(<div data-selection-ignore="true" onKeyUp={event => event.stopPropagation()}>
+      {!open && <button ref={tab} type="button" className="public-notes-tab selection-feedback-tab"
+        aria-label="继续编辑反馈" aria-controls={id} aria-expanded={false} onClick={() => show(draft)}>反馈</button>}
+      <aside ref={panel} id={id} className="public-notes-drawer selection-feedback-drawer" data-open={open}
+        style={{ width: displayedWidth }} role="dialog" aria-labelledby={id + "-title"} aria-hidden={!open} inert={!open}>
+        <div className="public-notes-resizer" role="separator" tabIndex={0} aria-label="调整反馈面板宽度"
+          aria-orientation="vertical" aria-valuemin={minimum} aria-valuemax={limit} aria-valuenow={displayedWidth}
+          onPointerDown={event => {
+            if (event.button !== 0) return;
+            event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId);
+            resize.current = { id: event.pointerId, x: event.clientX, width: displayedWidth };
+          }}
+          onPointerMove={event => { const drag = resize.current; if (drag?.id === event.pointerId) changeWidth(drag.width + drag.x - event.clientX); }}
+          onPointerUp={event => { if (resize.current?.id === event.pointerId) { resize.current = null; event.currentTarget.releasePointerCapture(event.pointerId); } }}
+          onPointerCancel={() => { resize.current = null; }} onLostPointerCapture={() => { resize.current = null; }}
+          onKeyDown={event => {
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+            event.preventDefault(); changeWidth(event.key === "Home" ? 380 : event.key === "End" ? limit : displayedWidth + (event.key === "ArrowLeft" ? 32 : -32));
+          }} />
+        <header className="public-notes-head">
+          <div><strong id={id + "-title"}>原文反馈</strong><small>评价与原文一同提交</small></div>
+          <button ref={closeButton} type="button" className="public-notes-close" aria-label="关闭反馈面板" onClick={() => setOpen(false)}>×</button>
+        </header>
+        <div className="public-notes-body">
+          <h3>选取的原文</h3><blockquote aria-label="反馈对应的原文">{draft.highlightText}</blockquote>
+          {preview ? <p>公开预览仅展示选文。真实提交请进入工作台。</p>
+            : !state?.session ? <Link to={loginRouteFor(publicSelectionPath(draft.target))}>登录后反馈</Link>
+            : state.session.member.role === "viewer" || state.session.member.read_only ? <p>当前账号仅可查看。</p>
+            : <FeedbackSubmission key={JSON.stringify([draft.target.dailyReportId, draft.target.anchor])}
+                api={state.api} owner={state.session.member.user_id} selection={draft} />}
+        </div>
+      </aside>
+    </div>, host)}
   </div>;
 }

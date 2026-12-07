@@ -185,7 +185,7 @@ it("keeps compact selections reachable, preserves them on collapse, and clears t
   expect(changed.mock.lastCall![0]).toBeNull();
 });
 
-it("keeps an unsent explanation while the same selection is collapsed, and clears it on cancel", async () => {
+it("keeps feedback independent of the toolbar and pinned to its original selection", async () => {
   vi.stubEnv("VITE_WORKBENCH_MODE", "enabled");
   vi.spyOn(sessionModule, "useWorkbenchSession").mockReturnValue({
     api: new WorkbenchApi(), session: {member: {user_id:"reader",role:"researcher"}},
@@ -199,9 +199,17 @@ it("keeps an unsent explanation while the same selection is collapsed, and clear
   const note = await screen.findByLabelText("补充说明");
   fireEvent.change(note, {target:{value:"还有一个问题"}});
   fireEvent.keyUp(note, {key:"ArrowLeft", shiftKey:true});
-  click("反馈意见"); click("反馈意见"); click("收起"); click("展开选文面板");
+  expect(note.closest(".public-selection-tools")).toBeNull();
+  expect(screen.getByLabelText("反馈对应的原文").textContent).toBe("摘要");
+  click("关闭反馈面板"); click("继续编辑反馈");
   expect((screen.getByLabelText("补充说明") as HTMLTextAreaElement).value).toBe("还有一个问题");
-  click("取消"); highlight(); click("展开选文面板"); click("反馈意见");
+  click("关闭反馈面板"); click("展开选文面板"); click("取消"); click("继续编辑反馈");
+  expect((screen.getByLabelText("补充说明") as HTMLTextAreaElement).value).toBe("还有一个问题");
+  // Choosing a different quote explicitly starts a different editor.
+  click("关闭反馈面板");
+  select(paragraph.firstChild!, 2, paragraph.firstChild!, 4); fireEvent.pointerUp(paragraph);
+  click("展开选文面板"); click("反馈意见");
+  expect(screen.getByLabelText("反馈对应的原文").textContent).toBe("😀");
   expect(((await screen.findByLabelText("补充说明")) as HTMLTextAreaElement).value).toBe("");
 });
 it("daily rendering preserves original paragraph indexes after moving source rows", () => {
