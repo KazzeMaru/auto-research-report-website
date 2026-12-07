@@ -4,7 +4,7 @@
 
 ## 本次交付及范围
 
-用户在**工作台**的公开日报、固定版本专题报告正文中选择一句、一段或连续多段正文，可核验原文、复制定位链接，再次打开链接恢复固定版本和选区。同一段内可跨链接、加粗等 DOM 节点；跨段时按阅读顺序保留完整中间段落。用户无需手工填写报告 ID 或字符位置。
+用户在**工作台**的公开日报、固定版本专题报告正文中选择一句、一段或连续多段正文，可添加笔记、提交反馈、复制原文链接，再次打开链接恢复固定版本和选区。保存笔记和提交反馈时由既有后端自动核验原文及固定版本，无需先点击手动核验。同一段内可跨链接、加粗等 DOM 节点；跨段时按阅读顺序保留完整中间段落。用户无需手工填写报告 ID 或字符位置。
 
 - 日报：导语、普通正文段落、条目的问题/方法/边界/来源正文；按源 JSON 索引定位，来源行移至页脚、筛选条目不重新编号。
 - 专题报告：摘要、章节及子章节段落、章节结论、局限段落。编辑导引、动态示意图、统计图、标题、引用按钮、表格及暂未标记的其他字段不在本次范围。
@@ -24,17 +24,20 @@ sequenceDiagram
     participant K as 本人既有 Notes 私域存储
     U->>W: 选取一段或连续多段正文
     W->>W: DOM → 文本投影 → 码点区间
-    W->>S: GET public-source（版本标识、anchor）
+    W-->>U: 提供添加笔记、反馈、复制原文链接
+    U->>W: 保存笔记或提交反馈
+    W->>S: Notes PUT / Feedback POST（target、highlightText、输入内容）
     S->>F: 读取清单中的固定版本，校验文件哈希
     F-->>S: report.json
     S->>S: 同版投影、区间及原文核验
-    S-->>W: 标准原文与坐标
-    W-->>U: 核验成功 / 复制定位链接
-    Note over W,K: 后续评论组接入已有 Notes PUT，不新建评论数据库
-    W->>S: Notes PUT（target、highlightText、评论等）
-    S->>S: 再次核验，不信任之前的前端核验结果
-    S->>K: 仅写入当前用户的私有笔记
-    K-->>W: 已有 Notes 回执
+    alt 原文及版本核验通过
+        S->>K: 笔记写入本人 Notes；反馈写入已有反馈存储
+        K-->>W: 已有写入回执
+        W-->>U: 保存成功
+    else 原文不符或版本不可用
+        S-->>W: 拒绝保存并返回错误
+        W-->>U: 显示失败提示，保留输入供处理
+    end
 ```
 
 ## 前后端共同契约
@@ -109,11 +112,11 @@ Notes 现有直接 PUT 和 HMAC 批量写入都通过公共核验。客户端跳
 
 | 小组 | 直接复用 | 需要该组完成 |
 | --- | --- | --- |
-| 评论 | `PublicContentSelection` 的 `onSelectionChange` / `onVerifiedSelection`、`WorkbenchNotesApi`、Notes 私有 CRUD | 评论入口、编辑/列表交互、版本和幂等回执处理；把 `target`、`highlightText` 原样放入现有 upsert 事件 |
+| 评论 | `PublicContentSelection` 的 `onSelectionChange` / `onAddNote`、`WorkbenchNotesApi`、Notes 私有 CRUD | 评论入口、编辑/列表交互、版本和幂等回执处理；把 `target`、`highlightText` 原样放入现有 upsert 事件 |
 | 反馈 | 相同 target/原文及 Python resolver | 正负反馈 UI、反馈记录接口和存储、批处理与人工复核；提交必须附原文，并在服务端再次核验 |
 | AI 检索 | 既有本人 Notes 检索与 `publicSelectionPath(note.target)` | 接入本人已授权检索工具、答案引用与原文链接；不检索他人私域，不新建第二份笔记数据源 |
 
-`onSelectionChange` 是本地捕获结果，适合打开输入面板；`onVerifiedSelection` 仅在服务器返回与当前选区完全一致后触发。取消、换报告版本和会话清理会清空选区、取消请求，迟到的响应不会恢复旧选区。组员应扩展这个公共工具栏/回调，不分别实现三套坐标计算。
+`onSelectionChange` 是本地捕获结果，`onAddNote` 用于打开笔记输入面板，均不代表服务端核验通过。手动“核验原文”按钮及没有业务调用方的 `onVerifiedSelection` 回调已移除；保存路径继续使用既有 SourceResolver 自动核验，不能以客户端标记跳过。GET public-source 接口保留给现有调用方。取消、换报告版本和会话清理仍清空选区。组员应扩展这个公共工具栏/回调，不分别实现三套坐标计算。
 
 定位链接由 `publicSelectionPath` 生成，固定 `version` 和 `selection`；专题额外 `view=report`，确保跳转到报告正文而非交互导引。专题历史版本缺失会明确提示；日报继续使用原有固定版本加载器。链接仅含公开源元数据；评论文本和原文不会进入 URL。
 

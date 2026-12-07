@@ -103,9 +103,9 @@ it("captures a backward multi-paragraph drag, replays both boundaries and detect
   expect(() => capturePublicSelection(container, sources.topic, blocks.topic)).toThrow(/隐藏正文/);
 });
 
-it("restores a pinned deep link and passes only server-verified text to feature callbacks", async () => {
+it("restores a pinned deep link without a manual verification step", async () => {
   vi.stubEnv("VITE_WORKBENCH_MODE", "enabled");
-  vi.stubEnv("VITE_PUBLIC_SELECTION_PREVIEW", "true"); // The real workbench retains verification.
+  vi.stubEnv("VITE_PUBLIC_SELECTION_PREVIEW", "true"); // Saving still uses the backend verification boundary.
   const target = { dailyReportId: sourceIdentity(sources.topic), anchor: encodePublicAnchor("/abstract", 2, 3) };
   const payload = { target, highlightText: "😀", projectionVersion: golden.projectionVersion, artifactSha256: "c".repeat(64) };
   // The page also lists notes for in-article markers, so every request needs its own Response body.
@@ -116,20 +116,18 @@ it("restores a pinned deep link and passes only server-verified text to feature 
     api: new WorkbenchApi(), session: {},
     onClearMemory: listener => { clearListeners.add(listener); return () => { clearListeners.delete(listener); }; },
   } as sessionModule.WorkbenchSessionState);
-  const verified = vi.fn(), changed = vi.fn();
+  const changed = vi.fn();
   const { container } = render(<MemoryRouter initialEntries={[publicSelectionPath(target)]}>
-    <PublicContentSelection source={sources.topic} blocks={blocks.topic} onVerifiedSelection={verified} onSelectionChange={changed}>
+    <PublicContentSelection source={sources.topic} blocks={blocks.topic} onSelectionChange={changed}>
       <p data-report-pointer="/abstract">摘要😀</p>
     </PublicContentSelection>
   </MemoryRouter>);
   await screen.findByText("已定位到该版本的原文");
   expect(window.getSelection()!.toString()).toBe("😀");
-  expect(verified).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
-  fireEvent.click(screen.getByRole("button", { name: "核验原文" }));
-  await waitFor(() => expect(verified).toHaveBeenCalledOnce());
-  expect(verified.mock.calls[0][0].highlightText).toBe("😀");
-  expect(String(request.mock.calls[0][0])).not.toContain("😀");
+  expect(screen.queryByRole("button", { name: "核验原文" })).toBeNull();
+  expect(screen.getByRole("button", { name: "复制原文链接" })).toBeTruthy();
+  expect(request).not.toHaveBeenCalled();
   const text = container.querySelector("p[data-report-pointer]")!.firstChild!;
   select(text, 0, text, 1); fireEvent.pointerUp(text.parentElement!);
   expect(changed.mock.lastCall![0].highlightText).toBe("摘");
@@ -151,7 +149,8 @@ it("keeps notes in the unified selection panel alongside existing actions", asyn
   fireEvent.click(screen.getByRole("button",{name:"展开选文面板"}));
   const panel=screen.getByRole("complementary",{name:"原文选取"});
   expect(within(panel).getByRole("button",{name:"反馈"})).toBeTruthy();
-  expect(within(panel).getByRole("button",{name:"核验原文"})).toBeTruthy();
+  expect(within(panel).queryByRole("button",{name:"核验原文"})).toBeNull();
+  expect(within(panel).getByRole("button",{name:"复制原文链接"})).toBeTruthy();
   fireEvent.click(within(panel).getByRole("button",{name:"添加笔记"}));
   expect(add).toHaveBeenCalledWith(expect.objectContaining({target,highlightText:"😀"}));
   fireEvent.click(screen.getByRole("button",{name:"展开选文面板"}));
@@ -248,10 +247,10 @@ it("public preview captures and replays pinned selections without sessions or ve
   const request = vi.fn(); vi.stubGlobal("fetch", request);
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
-  const changed = vi.fn(), verified = vi.fn();
+  const changed = vi.fn();
   const preview = (path: string) => render(<MemoryRouter initialEntries={[path]}>
     <sessionModule.WorkbenchSessionProvider>
-      <PublicContentSelection source={sources.topic} blocks={blocks.topic} onSelectionChange={changed} onVerifiedSelection={verified}>
+      <PublicContentSelection source={sources.topic} blocks={blocks.topic} onSelectionChange={changed}>
         <p data-report-pointer="/abstract">摘要😀</p>
       </PublicContentSelection>
     </sessionModule.WorkbenchSessionProvider>
@@ -262,11 +261,9 @@ it("public preview captures and replays pinned selections without sessions or ve
   fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
   expect(screen.getByLabelText("选取的原文").textContent).toBe("😀");
   expect(screen.getByText(/选文预览：/)).toBeTruthy();
-  const verify = screen.getByRole("button", { name: "核验原文" }) as HTMLButtonElement;
-  expect(verify.disabled).toBe(true);
-  fireEvent.click(verify);
-  fireEvent.click(screen.getByRole("button", { name: "复制原文定位链接" }));
-  await screen.findByText("原文定位链接已复制");
+  expect(screen.queryByRole("button", { name: "核验原文" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "复制原文链接" }));
+  await screen.findByText("原文链接已复制");
   const url = new URL(writeText.mock.calls[0][0]);
   expect(url.hash).toContain(topic.version);
   expect(url.search).toBe("");
@@ -275,7 +272,6 @@ it("public preview captures and replays pinned selections without sessions or ve
   await screen.findByText("已定位到该版本的原文");
   expect(window.getSelection()!.toString()).toBe("😀");
   expect(changed.mock.lastCall![0].highlightText).toBe("😀");
-  expect(verified).not.toHaveBeenCalled();
   expect(request).not.toHaveBeenCalled();
 });
 it("a missing topic revision fails closed instead of showing the current report", async () => {
