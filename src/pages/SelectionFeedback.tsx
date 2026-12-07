@@ -252,7 +252,7 @@ function SelectionFeedbackDrawer({ selection, preview, disabled = false, onOpene
             event.preventDefault(); changeWidth(event.key === "Home" ? 380 : event.key === "End" ? limit : displayedWidth + (event.key === "ArrowLeft" ? 32 : -32));
           }} />
         <header className="public-notes-head">
-          <div><strong id={id + "-title"}>原文反馈</strong><small>{draft ? "评价与原文一同提交" : "仅本人可见"}</small></div>
+          <div><strong id={id + "-title"}>原文反馈</strong><small>{draft ? "评价与原文一同提交" : "当前原文 · 我的反馈"}</small></div>
           <button ref={closeButton} type="button" className="public-notes-close" aria-label="关闭反馈面板" onClick={() => setOpen(false)}>×</button>
         </header>
         <div className="public-notes-body">
