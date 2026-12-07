@@ -45,3 +45,6 @@ admin-password.txt
 preview-ready.json
 *.sqlite3-wal
 *.sqlite3-shm
+
+# Deployment-specific authorization policy; keep with the private database backup.
+read-only-users.json

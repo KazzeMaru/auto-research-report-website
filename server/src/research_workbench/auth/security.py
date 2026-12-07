@@ -1,9 +1,11 @@
 """Same-origin, CSRF and logging protection for the composing application."""
 
+import asyncio
 import hashlib
 import hmac
 from urllib.parse import urlsplit
 
+from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .models import SECRET, AuthError
@@ -124,4 +126,25 @@ class AuthSecurityMiddleware:
                     message["headers"].append((b"vary", b"Cookie"))
             await send(message)
 
+        # Apply policy before all API routers, including independently authenticated
+        # integrations. A browser cannot bypass it by choosing another write route.
+        if (
+            self.config.read_only_user_ids
+            and protected
+            and scope.get("method", "GET") not in {"GET", "HEAD", "OPTIONS"}
+            and path != "/auth/local/login"
+        ):
+            request = Request(inner)
+            service = getattr(request.app.state, "workbench_auth", None)
+            if (
+                self.config.read_only_user_ids
+                and cookie(request, self.config.cookie_prefix + "session")
+                and service
+            ):
+                try:
+                    await asyncio.to_thread(service.authenticate_request, request, touch=False)
+                except AuthError as exc:
+                    return await JSONResponse(
+                        {"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers
+                    )(scope, receive, safe_send)
         await self.app(inner, receive, safe_send)
