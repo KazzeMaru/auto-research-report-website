@@ -163,3 +163,19 @@
   background: transparent;
   color: var(--ink-secondary, CanvasText);
 }
+
+/* Indent each excerpt paragraph visually; retain the exact original text/line breaks. */
+.public-selection-excerpt { display: block; white-space: normal; }
+.public-selection-paragraph {
+  display: block;
+  min-height: 1.65em;
+  white-space: pre-wrap;
+  text-indent: 2em;
+}
+
+/* Collapse blank display rows without removing whitespace from the source string. */
+.public-selection-paragraph[data-empty="true"] {
+  min-height: 0;
+  height: 0;
+  overflow: hidden;
+}

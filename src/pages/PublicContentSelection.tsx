@@ -213,7 +213,9 @@ export default function PublicContentSelection({ source, blocks, children, onSel
         data-open={panelOpen} aria-hidden={!panelOpen} inert={!panelOpen}>
         {toolsContent?.selection && <blockquote ref={quote} tabIndex={0} aria-label="选取的原文">
           {external?.media && /^[a-f0-9]{64}$/.test(external.media) && <img className="public-selection-image" alt="选取的图片" src={import.meta.env.BASE_URL + "feedback-pages/media/" + external.media + ".png"} />}
-          {toolsContent.selection.highlightText}
+          <span className="public-selection-excerpt">{toolsContent.selection.highlightText.split(/(\r\n|\n|\r)/).map((part, index) =>
+            index % 2 ? part : <span key={index} className="public-selection-paragraph" data-empty={!part.trim()}>{part}</span>)}
+          </span>
         </blockquote>}
         <div className="public-selection-footer">
           {external?.context && <small className="public-selection-context">{external.context}</small>}
