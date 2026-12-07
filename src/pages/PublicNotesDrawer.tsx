@@ -279,7 +279,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
           attemptSig: "",
         }
         : previous);
-      setConflict(`这条笔记已在别处更新（当前服务器版本 ${latest.version}）。已读取最新版本号，确认内容后可再次保存。`);
+      setConflict("这条笔记已在别处更新。已读取最新记录，确认内容后可再次保存。");
     } catch (caught) {
       if (token === saveToken.current) setError(explainNotesError(caught));
     }
@@ -391,7 +391,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
 
   const remove = useCallback(async (view: PublicNoteView) => {
     const client = apiRef.current;
-    if (!client || !window.confirm(`删除这条笔记（版本 ${view.version}）？`)) return;
+    if (!client || !window.confirm("删除这条笔记？")) return;
     const token = ++saveToken.current;
     saveAbort.current?.abort(); const controller=new AbortController(); saveAbort.current=controller;
     setDeleting(view.externalNoteId);
@@ -432,7 +432,6 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
         <div className="public-notes-meta">
           {view.tags.map((tag) => <span key={tag} className="public-notes-tag">#{tag}</span>)}
           <time dateTime={view.updatedAt}>{view.updatedAt.slice(0, 10)}</time>
-          <span>版本 {view.version}</span>
         </div>
         <div className="public-notes-actions">
           {href ? <a href={href}>查看原文</a> : <span className="public-notes-muted">原文定位不可用</span>}

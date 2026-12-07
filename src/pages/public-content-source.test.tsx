@@ -180,7 +180,7 @@ it("keeps compact selections reachable, preserves them on collapse, and clears t
   expect(changed.mock.lastCall![0].highlightText).toBe("摘要");
   fireEvent.click(trigger);
   expect(screen.getByLabelText("选取的原文").textContent).toBe("摘要");
-  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  fireEvent.click(screen.getByRole("button", { name: "收起并清除选文" }));
   expect(screen.queryByRole("button", { name: "展开选文面板" })).toBeNull();
   expect(changed.mock.lastCall![0]).toBeNull();
 });
@@ -203,7 +203,7 @@ it("keeps feedback independent of the toolbar and pinned to its original selecti
   expect(screen.getByLabelText("反馈对应的原文").textContent).toBe("摘要");
   click("关闭反馈面板"); click("继续编辑反馈");
   expect((screen.getByLabelText("补充说明") as HTMLTextAreaElement).value).toBe("还有一个问题");
-  click("关闭反馈面板"); click("展开选文面板"); click("取消"); click("继续编辑反馈");
+  click("关闭反馈面板"); click("展开选文面板"); click("收起并清除选文"); click("继续编辑反馈");
   expect((screen.getByLabelText("补充说明") as HTMLTextAreaElement).value).toBe("还有一个问题");
   // Choosing a different quote explicitly starts a different editor.
   click("关闭反馈面板");

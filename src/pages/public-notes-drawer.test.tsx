@@ -94,6 +94,7 @@ describe("public notes drawer", () => {
     expect(await screen.findByText("已有笔记")).toBeTruthy();
     expect(mocks.listItems).toHaveBeenCalledWith(expect.objectContaining({ sourceApp: "workbench-web" }), expect.any(AbortSignal));
     expect(screen.getByText("查看原文")).toBeTruthy();
+    expect(screen.queryByText(/^版本 \d+$/)).toBeNull();
   });
 
   it("opens a create editor from a capture and saves a private upsert", async () => {
@@ -125,7 +126,7 @@ describe("public notes drawer", () => {
     fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
     fireEvent.change(screen.getByLabelText("自写笔记正文"), { target: { value: "改过的正文" } });
     fireEvent.click(screen.getByRole("button", { name: "保存笔记" }));
-    expect(await screen.findByText(/已在别处更新（当前服务器版本 2）/)).toBeTruthy();
+    expect(await screen.findByText(/这条笔记已在别处更新。已读取最新记录/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "加载最新服务器版本" })).toBeTruthy();
     expect(screen.getByLabelText("自写笔记正文")).toBeTruthy();
 

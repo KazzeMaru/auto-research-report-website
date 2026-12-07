@@ -1,3 +1,4 @@
+import { ChevronUp } from "lucide-react";
 import PublicNotesMarks from "./PublicNotesMarks";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -75,7 +76,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     const measure = () => {
       const rect = container.getBoundingClientRect();
       const viewport = document.documentElement.clientWidth || window.innerWidth;
-      const available = Math.floor(viewport - rect.right - 24);
+      const available = Math.floor(viewport - rect.right - 60);
       setRailLeft(rect.right + 12);
       setRailWidth(!container.closest("dialog,[role=dialog]") && rect.width > 0 && available >= 144 ? Math.min(224, available) : null);
     };
@@ -225,10 +226,6 @@ export default function PublicContentSelection({ source, blocks, children, onSel
             </>}
             <SelectionFeedback key={identity} selection={active} preview={!workbenchEnabled} disabled={!panelOpen}
               onOpened={() => setCompactExpanded(false)} />
-            <div className="public-selection-secondary-actions">
-            {railWidth === null && <button type="button" disabled={!panelOpen} onClick={collapse}>收起</button>}
-            <button type="button" disabled={!panelOpen} onClick={dismiss}>取消</button>
-            </div>
           </div>
           {external?.imageUrl && /^https?:\/\//.test(external.imageUrl) && <a href={external.imageUrl} target="_blank" rel="noreferrer">查看原图</a>}
           {external?.additionalActions}
@@ -236,6 +233,10 @@ export default function PublicContentSelection({ source, blocks, children, onSel
           {previewOnly && <p>选文预览：可复制选文链接；保存笔记和提交反馈需进入工作台。</p>}
           <p role="status">{toolsContent?.message}</p>
         </div>
+        <button type="button" className="public-selection-dismiss" disabled={!panelOpen}
+          aria-label="收起并清除选文" title="收起并清除选文" onClick={dismiss}>
+          <ChevronUp size={20} aria-hidden="true" />
+        </button>
       </aside>
     </div>}
   </div>;
