@@ -56,7 +56,7 @@ proposedChange、validationPlan。`requiresHumanApproval=true` 恒成立。
 
 质量库由schema3迁移至4。上线前备份，旧服务不应与新版本同时打开该库；
 回退需恢复对应数据库备份并保留独立撤销日志，不能仅回退源码。
-周/双周算子已有冻结采集，但尚未安装业务调度或自动接续这些模型评估接口。
+周/双周未审核预评估已接入默认关闭的应用调度宿主与持久队列，配置及恢复边界见CYCLES.md；当前本地验收配置尚未启用真实周期执行。
 后续继续生成库 ArtifactRef 对接、候选生成、独立评测、
 人工审批后发布回执和回滚。不得把 suggested 或 accepted 映射成 published。
 

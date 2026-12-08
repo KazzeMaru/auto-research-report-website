@@ -68,9 +68,35 @@ BEGIN IMMEDIATE争用执行租约；租约过期只允许恢复处理，不允�
 
 状态queued/running/evaluated/blocked/invalidated仅描述AI建议处理；evaluated不是独立候选评测通过，
 不是人工采纳、批准或发布。预评估结果沿用AI.md的suggested与原文核验、恢复接口。
-当前为可由调度宿主调用的单次执行器，尚未安装服务内真实业务调度、审核UI或人工解阻入口；
+当前执行器已接入默认关闭的服务内调度宿主（配置见下节），审核UI和人工解阻入口仍待完成；
 没有在8791实际业务库启用，无自动发布。完整链路仍需生成候选、独立评测与批准发布/回滚。
 部署前备份质量库；回退旧源码须配套兼容数据库并保留独立撤销日志。
 
 test_feedback_ai_cycle.py覆盖未审核/边界入队、有界续接、并发单调用、已保存后崩溃恢复、发送前重领、
 未知交付账本保护、配置及额度恢复、来源撤销与旧备份重放、删除与执行者隔离。
+
+
+## 应用内调度宿主（默认关闭）
+
+feedback_scheduler.FeedbackScheduler接入现有FastAPI lifespan与管理员workers health，
+启动时创建唯一后台轮询任务，退出先取消并等待，再关闭模型客户端和数据库。
+后台身份须显式配置为现有反馈审核人员；复用运行时账本鉴权，并检查只读账号、维护状态及恢复屏障。
+权限版本改变会停止该进程的代办操作，需运维核查后重启，不自动接受升级后的授权。
+模型发送前与返回前沿用同一实时检查。没有web cookie的后台任务不是匿名管理员。
+
+仓库外私密配置使用以下环境字段（或同名启动JSON键）：
+
+- WORKBENCH_FEEDBACK_CYCLE_ENABLED：默认0，明确设为1才运行。
+- WORKBENCH_FEEDBACK_CYCLE_REVIEWER_ID：必须出现在WORKBENCH_FEEDBACK_REVIEWER_IDS，且当前非只读、有可写角色及有效agent状态。
+- WORKBENCH_FEEDBACK_CYCLE_FIRST_DUE：带时区的首个到期时间，如2026-12-14T03:00:00+08:00。
+- WORKBENCH_FEEDBACK_CYCLE_NAME：稳定计划名，默认feedback-preassessment；不要为每次启动更换。
+- WORKBENCH_FEEDBACK_CYCLE_INTERVAL_DAYS：7或14，业务材料截止周期。
+- WORKBENCH_FEEDBACK_CYCLE_POLL_SECONDS：30—3600，默认300；只是有界队列续接频率，不是反馈业务周期。
+- WORKBENCH_FEEDBACK_CYCLE_MAX_JOBS / COLLECT_LIMIT：每轮处理/入队上限，默认3/50。
+
+沿用回答模型及SiteBudget配置，不加第二套密钥或账本。该宿主只产生待人工审核建议，
+不会在低峰期自动发布内容；发布窗口和批准后的生成/评测/发布仍是后续阶段。
+管理员GET /api/admin/workers/health新增feedbackAI，展示enabled/running、最近轮询、
+成功数、pending_count和quarantined_count（阻塞任务数）；失败和私密供应商错误只显示固定代码。
+即使后续空轮询成功，未处理的阻塞任务仍可见。数据库不可读时计数为null，不误报零。
+默认禁用，无本机实际计划/凭据改动；本地启用须先确定审核账号、首个周期与预算。

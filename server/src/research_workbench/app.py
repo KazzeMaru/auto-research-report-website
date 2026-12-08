@@ -338,9 +338,10 @@ def create_app(
             application.include_router(auth.router)
             application.include_router(research.router)
             kb_store = runtime_router = outbox_task = maintenance_task = reports_task = None
-            cold_scheduler = pull_runner = None
+            cold_scheduler = pull_runner = feedback_scheduler = None
             owned_clients = []
             application.state.v4 = False
+            application.state.feedback_scheduler = None
             application.state.notes_pull_sync_runner = None
             application.state.agent_cold_retention = None
             application.state.agent_outbox_task = None
@@ -483,6 +484,18 @@ def create_app(
                         feedback_client,
                         application.state.site_budget,
                     )
+                    from .feedback_scheduler import FeedbackScheduler
+
+                    feedback_scheduler = FeedbackScheduler(
+                        config,
+                        feedback_ai,
+                        runtime_router.service,
+                        auth.config,
+                        clock=clock,
+                        blocked=lambda: getattr(application.state, "maintenance_failed", False),
+                    )
+                    application.state.feedback_scheduler = feedback_scheduler
+                    feedback_scheduler.start()
                     feedback_router = build_feedback_router(
                         runtime_router.service.feedback_store,
                         notes_router.service.public_source_resolver,
@@ -529,6 +542,8 @@ def create_app(
                         pull_runner = NotesPullSupervisor(pull_runner, config, clock=clock)
                         application.state.notes_pull_sync_runner = pull_runner
                         await lifecycle_call(pull_runner, "start")
+                if config.feedback_cycle.enabled and feedback_scheduler is None:
+                    raise ValueError("Feedback automation requires an initialized v4 agent backend")
                 if static is not None:
                     application.mount("/", static, name="workbench-static")
                 _maintenance(config, store, clock)
@@ -548,6 +563,8 @@ def create_app(
                     )
                 yield
             finally:
+                if feedback_scheduler is not None:
+                    await feedback_scheduler.stop()
                 if reports_task is not None:
                     reports_task.cancel()
                     with suppress(asyncio.CancelledError):
@@ -596,6 +613,7 @@ def create_app(
                     "agent_outbox_worker",
                     "agent_outbox_task",
                     "agent_cold_retention",
+                    "feedback_scheduler",
                     "notes_pull_sync_runner",
                     "agent_tree_cache",
                 ):
@@ -670,7 +688,11 @@ def create_app(
         outbox = getattr(application.state, "agent_outbox_worker", None)
         cold = getattr(application.state, "agent_cold_retention", None)
         pull = getattr(application.state, "notes_pull_sync_runner", None)
+        feedback = getattr(application.state, "feedback_scheduler", None)
         workers = {
+            "feedbackAI": safe_health(feedback.health())
+            if feedback
+            else dict(enabled=config.feedback_cycle.enabled, running=False),
             "outbox": safe_health(outbox.health())
             if outbox
             else dict(enabled=False, running=False),
