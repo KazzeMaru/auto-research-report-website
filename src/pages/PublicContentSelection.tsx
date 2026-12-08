@@ -1,5 +1,6 @@
+import { ChevronUp } from "lucide-react";
 import PublicNotesMarks from "./PublicNotesMarks";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { usesReportSelection } from "./public-page-dom";
 import { revealPublicSelection } from "./public-selection-range";
@@ -7,8 +8,7 @@ export { revealPublicSelection } from "./public-selection-range";
 import { useWorkbenchSession } from "./WorkbenchSession";
 import { SelectionFeedback } from "./SelectionFeedback";
 import { workbenchLoginEntry } from "./workbench-api";
-import { WorkbenchNotesApi } from "./workbench-notes-api";
-import { capturePublicSelection, PUBLIC_PROJECTION, publicSelectionPath, resolvePublicSelection, sourceIdentity,
+import { capturePublicSelection, publicSelectionPath, resolvePublicSelection, sourceIdentity,
   type PublicProjection, type PublicSelection, type PublicSource, type PublicTarget } from "./public-content-source";
 import "./public-content-selection.css";
 import PublicSelectionAIAction from "./PublicSelectionAIAction";
@@ -34,21 +34,18 @@ export interface PublicContentSelectionProps {
   onSelectionChange?: (selection: PublicSelection | null) => void;
   onAddNote?: (selection: PublicSelection) => void;
   onOpenNotes?: (ids: string[]) => void;
-  onVerifiedSelection?: (selection: PublicSelection) => void;
 }
 
-export default function PublicContentSelection({ source, blocks, children, onSelectionChange, onVerifiedSelection, external, onAddNote, onOpenNotes }: PublicContentSelectionProps) {
+export default function PublicContentSelection({ source, blocks, children, onSelectionChange, external, onAddNote, onOpenNotes }: PublicContentSelectionProps) {
   const identity = sourceIdentity(source);
   const [query] = useSearchParams();
   const anchor = query.get("selection");
   const root = useRef<HTMLDivElement>(null);
   const state = useWorkbenchSession();
-  const api = useMemo(() => state ? new WorkbenchNotesApi(state.api) : null, [state?.api]);
   const [selected, setSelected] = useState<PublicSelection | null>(null);
   const [localMessage, setLocalMessage] = useState("");
   const message = external?.message ?? localMessage;
   const setMessage = external?.onMessage ?? setLocalMessage;
-  const [busy, setBusy] = useState(false);
   const [railLeft, setRailLeft] = useState(0);
   const [railWidth, setRailWidth] = useState<number | null>(null);
   const [compactExpanded, setCompactExpanded] = useState(false);
@@ -56,11 +53,12 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   const compactTrigger = useRef<HTMLButtonElement>(null);
   const quote = useRef<HTMLQuoteElement>(null);
   const [fadingContent, setFadingContent] = useState<{
-    selection: PublicSelection | null; message: string; busy: boolean;
+    selection: PublicSelection | null; message: string;
   } | null>(null);
   const generation = useRef(0);
-  const callbacks = useRef({ onSelectionChange, onVerifiedSelection });
-  callbacks.current = { onSelectionChange, onVerifiedSelection };
+  const copyAttempt = useRef(0);
+  const callbacks = useRef({ onSelectionChange });
+  callbacks.current = { onSelectionChange };
   const workbenchEnabled = import.meta.env.VITE_WORKBENCH_MODE === "enabled";
   const previewOnly = !workbenchEnabled && import.meta.env.VITE_PUBLIC_SELECTION_PREVIEW === "true";
   const enabled = workbenchEnabled || previewOnly || Boolean(external && workbenchLoginEntry(import.meta.env.VITE_WORKBENCH_ORIGIN));
@@ -68,7 +66,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   const active = currentSelection?.target.dailyReportId === identity ? currentSelection : null;
   const toolsOpen = enabled && Boolean(active || message);
   const panelOpen = toolsOpen && (railWidth !== null || compactExpanded);
-  const toolsContent = toolsOpen ? { selection: active, message, busy } : fadingContent;
+  const toolsContent = toolsOpen ? { selection: active, message } : fadingContent;
   useEffect(() => {
     if (compactExpanded && railWidth === null && toolsOpen) quote.current?.focus({ preventScroll: true });
   }, [compactExpanded, railWidth, toolsOpen]);
@@ -79,7 +77,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     const measure = () => {
       const rect = container.getBoundingClientRect();
       const viewport = document.documentElement.clientWidth || window.innerWidth;
-      const available = Math.floor(viewport - rect.right - 24);
+      const available = Math.floor(viewport - rect.right - 60);
       setRailLeft(rect.right + 12);
       setRailWidth(!container.closest("dialog,[role=dialog]") && rect.width > 0 && available >= 144 ? Math.min(224, available) : null);
     };
@@ -92,21 +90,21 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   }, [enabled, identity, external?.container]);
   // Retain the last frame while fading out; version/session resets clear it immediately.
   useEffect(() => {
-    if (toolsOpen) { setFadingContent({ selection: active, message, busy }); return; }
+    if (toolsOpen) { setFadingContent({ selection: active, message }); return; }
     const timer = window.setTimeout(() => setFadingContent(null), 180);
     return () => window.clearTimeout(timer);
-  }, [toolsOpen, active, message, busy]);
+  }, [toolsOpen, active, message]);
   useEffect(() => {
     const clear = () => {
-      generation.current++; api?.cancelPending(); setSelected(null); setLocalMessage(""); setBusy(false);
+      generation.current++; setSelected(null); setLocalMessage("");
       setFadingContent(null);
       setCompactExpanded(false);
       callbacks.current.onSelectionChange?.(null);
     };
     clear();
     const unsubscribe = state?.onClearMemory?.(clear);
-    return () => { unsubscribe?.(); generation.current++; api?.cancelPending(); };
-  }, [identity, blocks, api, state?.onClearMemory]);
+    return () => { unsubscribe?.(); generation.current++; };
+  }, [identity, blocks, state?.api, state?.onClearMemory]);
   useEffect(() => {
     if (external || !enabled || !anchor || !root.current) return;
     const frame = requestAnimationFrame(() => {
@@ -122,7 +120,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
 
   function dismiss() {
     external?.onDismiss();
-    generation.current++; api?.cancelPending(); setSelected(null); setMessage(""); setBusy(false);
+    generation.current++; setSelected(null); setMessage("");
     setCompactExpanded(false);
     callbacks.current.onSelectionChange?.(null);
   }
@@ -134,7 +132,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
 
   function capture() {
     if (external || !enabled || !root.current) return;
-    generation.current++; api?.cancelPending(); setBusy(false);
+    generation.current++;
     setCompactExpanded(false);
     const native=window.getSelection();
     if(document.documentElement.hasAttribute("data-page-feedback-enabled") && native?.rangeCount && !native.isCollapsed && !usesReportSelection(native.getRangeAt(0),root.current)) {
@@ -184,29 +182,16 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     if (active) document.dispatchEvent(new CustomEvent("public-selection-claim", {detail: panelId}));
   }, [panelId, active?.target.dailyReportId, active?.target.anchor]);
 
-  async function verify() {
-    if (!workbenchEnabled) return;
-    if (!active || !api || !state?.session) { setMessage("请先登录工作台再核验原文"); return; }
-    const token = ++generation.current;
-    setBusy(true); setMessage("");
-    try {
-      const result = await api.resolvePublicSource(active.target);
-      if (token !== generation.current) return;
-      if (result.projectionVersion !== PUBLIC_PROJECTION || !/^[a-f0-9]{64}$/.test(result.artifactSha256)) throw new Error("服务端原文格式不一致");
-      const checked = resolvePublicSelection(source, blocks, result.target, result.highlightText);
-      if (checked.target.anchor !== active.target.anchor || checked.highlightText !== active.highlightText) throw new Error("服务端原文与选区不一致");
-      setMessage("原文及固定版本核验通过"); callbacks.current.onVerifiedSelection?.(checked);
-    } catch { if (token === generation.current) setMessage("原文核验失败，请检查登录状态、版本或稍后重试"); }
-    finally { if (token === generation.current) setBusy(false); }
-  }
   async function copy(target: PublicTarget) {
-    const token = generation.current;
+    const token = generation.current, attempt = ++copyAttempt.current;
     try {
       const url = new URL(window.location.href);
       url.hash = publicSelectionPath(target); url.search = "";
       await navigator.clipboard.writeText(url.href);
-      if (token === generation.current) setMessage("原文定位链接已复制");
-    } catch { if (token === generation.current) setMessage("复制失败，请允许剪贴板访问后重试"); }
+      if (token === generation.current && attempt === copyAttempt.current) setMessage("选文链接已复制");
+    } catch {
+      if (token === generation.current && attempt === copyAttempt.current) setMessage("复制失败，请允许剪贴板访问后重试");
+    }
   }
   const login = workbenchLoginEntry(import.meta.env.VITE_WORKBENCH_ORIGIN);
   const mirrorHref = login ? `${new URL(login).origin}/#/${source.kind === "page" ? "feedback-source" : source.kind === "daily" ? "reports" : "topics"}/${source.id}?version=${source.version}${source.surface === "analysis" ? "&view=analysis-source" : source.kind === "topic" ? "&view=report" : ""}` : undefined;
@@ -231,28 +216,32 @@ export default function PublicContentSelection({ source, blocks, children, onSel
         data-open={panelOpen} aria-hidden={!panelOpen} inert={!panelOpen}>
         {toolsContent?.selection && <blockquote ref={quote} tabIndex={0} aria-label="选取的原文">
           {external?.media && /^[a-f0-9]{64}$/.test(external.media) && <img className="public-selection-image" alt="选取的图片" src={import.meta.env.BASE_URL + "feedback-pages/media/" + external.media + ".png"} />}
-          {toolsContent.selection.highlightText}
+          <span className="public-selection-excerpt">{toolsContent.selection.highlightText.split(/(\r\n|\n|\r)/).map((part, index) =>
+            index % 2 ? part : <span key={index} className="public-selection-paragraph" data-empty={!part.trim()}>{part}</span>)}
+          </span>
         </blockquote>}
         <div className="public-selection-footer">
           {external?.context && <small className="public-selection-context">{external.context}</small>}
           <div className="public-selection-actions" role="group" aria-label="选文操作">
             {toolsContent?.selection && <>
-              <button type="button" disabled={!workbenchEnabled || !panelOpen || busy} onClick={() => void verify()}>核验原文</button>
-              <button type="button" aria-label="复制原文定位链接" disabled={!panelOpen} onClick={() => active && void copy(active.target)}>复制定位</button>
-                {active && onAddNote && <button type="button" disabled={!panelOpen || busy || !workbenchEnabled} onClick={() => { onAddNote(active); setCompactExpanded(false); }}>添加笔记</button>}
-                {active && (!external || external.allowAI) && <PublicSelectionAIAction selection={active} disabled={!panelOpen || busy}
+              <button type="button" aria-label="复制选文链接" disabled={!panelOpen} onClick={() => active && void copy(active.target)}>复制选文链接</button>
+                {active && onAddNote && <button type="button" disabled={!panelOpen || !workbenchEnabled} onClick={() => { onAddNote(active); setCompactExpanded(false); }}>添加笔记</button>}
+                {active && (!external || external.allowAI) && <PublicSelectionAIAction selection={active} disabled={!panelOpen}
                   onPrepared={() => { if (railWidth === null) setCompactExpanded(false); }} />}
             </>}
-            {railWidth === null && <button type="button" disabled={!panelOpen} onClick={collapse}>收起</button>}
-            <button type="button" disabled={!panelOpen} onClick={dismiss}>取消</button>
+            <SelectionFeedback key={identity} sourceId={identity} persistent={!external || !external.container.querySelector("[data-report-pointer]")} selection={active} preview={!workbenchEnabled} disabled={!panelOpen}
+              onOpened={() => setCompactExpanded(false)} />
           </div>
           {external?.imageUrl && /^https?:\/\//.test(external.imageUrl) && <a href={external.imageUrl} target="_blank" rel="noreferrer">查看原图</a>}
           {external?.additionalActions}
           {external && active && !workbenchEnabled && login && <a href={new URL(login).origin + "/#" + publicSelectionPath(active.target)}>去工作台反馈</a>}
-          {active && <SelectionFeedback key={identity + active.target.anchor + (state?.session?.member?.user_id ?? "")} selection={active} preview={!workbenchEnabled} />}
-          {previewOnly && <p>选文预览：可复制定位链接；后台核验与保存暂不可用。</p>}
-          <p role="status">{toolsContent?.busy ? "正在核验原文…" : toolsContent?.message}</p>
+          {previewOnly && <p>选文预览：可复制选文链接；保存笔记和提交反馈需进入工作台。</p>}
+          <p role="status">{toolsContent?.message}</p>
         </div>
+        <button type="button" className="public-selection-dismiss" disabled={!panelOpen}
+          aria-label="收起并清除选文" title="收起并清除选文" onClick={dismiss}>
+          <ChevronUp size={20} aria-hidden="true" />
+        </button>
       </aside>
     </div>}
   </div>;

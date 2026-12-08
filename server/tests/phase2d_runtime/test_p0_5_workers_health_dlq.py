@@ -110,7 +110,7 @@ def test_admin_worker_health_is_safe_and_member_denied(env):
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
     health = response.json()
     assert health["v4"] is True
-    assert set(health["workers"]) == {"outbox", "coldRetention", "notesPullSync"}
+    assert set(health["workers"]) == {"outbox", "coldRetention", "notesPullSync", "feedbackAI"}
     assert not health["workers"]["notesPullSync"]["enabled"]
     assert health["retrievalCache"]["max_bytes"] <= 512 * 1024 * 1024
     metrics = health["sqliteWriter"]
@@ -597,3 +597,32 @@ def test_crashed_delivery_reclaim_does_not_exceed_attempt_budget(env, monkeypatc
     monkeypatch.setattr(worker, "_prepare", lambda _: pytest.fail("retry budget exhausted"))
     assert worker.run_once()["results"][0]["state"] == "quarantined"
     assert worker.health()["quarantined_count"] == 1
+
+
+def test_feedback_worker_is_hosted_and_appears_in_admin_health(worlds, monkeypatch):
+    from functools import partial
+
+    from research_workbench.config import FeedbackCycleConfig
+
+    monkeypatch.setattr(
+        matrix,
+        "WorkbenchConfig",
+        partial(
+            matrix.WorkbenchConfig,
+            feedback_reviewer_ids=frozenset({OWNER}),
+            feedback_cycle=FeedbackCycleConfig(
+                enabled=True, reviewer_id=OWNER, first_due="2099-01-01T03:00:00+08:00"
+            ),
+        ),
+    )
+    api = worlds()
+    worker = api.app.state.feedback_scheduler
+    assert worker is not None and worker.task is not None
+    result = api.request("GET", "/api/admin/workers/health", owner=ADMIN)
+    assert result.status_code == 200
+    assert result.json()["workers"]["feedbackAI"]["enabled"]
+    assert result.json()["workers"]["feedbackAI"]["running"]
+    api.client.portal.call(worker.stop)
+    assert api.client.get("/readyz").status_code == 503
+    api.client.portal.call(worker.start)
+    assert api.client.get("/readyz").status_code == 200

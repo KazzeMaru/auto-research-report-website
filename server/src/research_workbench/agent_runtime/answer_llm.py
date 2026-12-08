@@ -35,7 +35,8 @@ from .sse import AgentRuntimeError
 LOG = logging.getLogger(__name__)
 DEFAULT_ANSWER_BASE_URL = "https://opencode.ai/inference/go/openai/v1"
 # Reviewed provider/model pairs. New providers require an explicit non-strict configuration.
-ZDR_MODELS = frozenset({"deepseek-v4.1-flash", "kimi-k2.5"})
+# Go privacy/pricing reviewed 2026-12-08: https://opencode.ai/docs/console/go/
+ZDR_MODELS = frozenset({"deepseek-v4.1-flash", "glm-5.3", "kimi-k2.5"})
 ZDR_BASE_URLS = frozenset({DEFAULT_ANSWER_BASE_URL, "https://opencode.ai/inference/go/v1"})
 ERROR_CODES = frozenset(
     {
@@ -265,13 +266,19 @@ class OpenAICompatibleAnswerLLMClient:
     async def aclose(self):
         await self._http.aclose()
 
-    def payload(self, messages):
+    def payload(self, messages, *, json_mode=False):
         payload = dict(
             model=self.config.model,
             messages=messages,
             stream=True,
             max_tokens=self.config.max_tokens,
         )
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        if self.config.model == "glm-5.3":
+            # Thinking shares the output cap with the visible answer. Bound it
+            # for normal answers and routing as well as JSON extraction.
+            payload["reasoning_effort"] = "low"
         if self.config.include_usage:
             payload["stream_options"] = {"include_usage": True}
         try:
@@ -282,10 +289,12 @@ class OpenAICompatibleAnswerLLMClient:
             raise AnswerLLMError("invalid_request", delivery_state="not_sent")
         return payload
 
-    async def stream(self, messages, *, cancel_event=None, session_id=None, before_send=None):
+    async def stream(
+        self, messages, *, cancel_event=None, session_id=None, before_send=None, json_mode=False
+    ):
         if not self.config.configured:
             raise AnswerLLMError("missing_api_key", retryable=True, delivery_state="not_sent")
-        payload = self.payload(messages)
+        payload = self.payload(messages, json_mode=json_mode)
         if cancel_event is not None and cancel_event.is_set():
             raise asyncio.CancelledError
         queue = asyncio.Queue(maxsize=4)
@@ -697,6 +706,11 @@ def build_answer_generator(client, *, allow_fallback=True):
             session_id=context.session_id,
             before_send=before_send,
         )
+        # Keep the first token responsive, then coalesce tiny supplier deltas.
+        # Each yield is durably journaled; per-token fsync on mounted storage can
+        # otherwise backpressure the paid stream until its absolute deadline.
+        buffered = ""
+        last_flush = time.monotonic()
         try:
             async for chunk in stream:
                 if chunk.done and chunk.input_tokens is not None and chunk.cost_nusd is not None:
@@ -725,11 +739,30 @@ def build_answer_generator(client, *, allow_fallback=True):
                                 state="settled",
                             ),
                         )
-                if chunk.text:
+                buffered += chunk.text
+                if buffered and (
+                    not emitted
+                    or len(buffered) >= 128
+                    or chunk.done
+                    or time.monotonic() - last_flush >= 0.5
+                ):
                     await context.checkpoint()
                     service.verify_sources(state, state.source_ids)
                     emitted = True
-                    yield {"text": chunk.text}
+                    yield {"text": buffered}
+                    buffered = ""
+                    # Exclude the consumer's disk-write time from the flush timer.
+                    last_flush = time.monotonic()
+            if buffered:
+                await context.checkpoint()
+                service.verify_sources(state, state.source_ids)
+                emitted = True
+                yield {"text": buffered}
+            if not emitted:
+                # Authoritative usage above remains settled. An empty provider
+                # answer is not a successful user turn, and must not be retried
+                # implicitly or replaced by an invented answer.
+                raise fail("provider_unavailable")
             yield {"citations": list(evidence.citations)}
         except asyncio.CancelledError:
             if not send_admitted:

@@ -2,7 +2,12 @@
 .public-notes-tab {
   position: fixed;
   right: 0;
-  top: 42vh;
+  --reader-tab-top: min(42dvh, calc(100dvh - 176px));
+  top: var(--reader-tab-top);
+  box-sizing: border-box;
+  width: 36px;
+  height: 80px;
+  justify-content: center;
   z-index: 120;
   display: inline-flex;
   align-items: center;
@@ -138,7 +143,6 @@
 
 @media (max-width: 720px) {
   .public-notes-drawer { max-width: 100vw; }
-  .public-notes-tab { top: auto; bottom: 24vh; }
 }
 
 .public-notes-group {
@@ -166,4 +170,3 @@
 .public-notes-drawer .wb-structured-block { margin-inline:0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .public-notes-drawer textarea, .public-notes-drawer input { max-width:100%; box-sizing:border-box; }
 .public-notes-drawer .wb-selection-colors, .public-notes-group { flex-wrap:wrap; }
-.public-notes-drawer .wb-hl-yellow { background:#ffeb3b; color:#463b00; border-color:#d4ae00; }

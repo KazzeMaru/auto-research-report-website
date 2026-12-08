@@ -27,6 +27,7 @@ export class WorkbenchNotesApi extends AgentHttpClient implements NotesClientLik
     const { sourceApp, projectId, reportId, includeTombstones, limit, cursor } = params;
     return this.request(`/api/notes/v1/items${agentQuery({ sourceApp, projectId, reportId, includeTombstones, limit, cursor })}`, { signal });
   }
+  async getQuota(signal?: AbortSignal) { return (await this.listItems({limit: 1}, signal)).quota; }
   getItem(externalNoteId: string, sourceApp: string, signal?: AbortSignal): Promise<PrivateNoteItem> {
     return this.request(itemPath(externalNoteId, sourceApp), { signal });
   }

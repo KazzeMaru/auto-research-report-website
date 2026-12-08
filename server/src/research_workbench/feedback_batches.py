@@ -36,15 +36,17 @@ def exists(db, batch):
     return db.execute("SELECT 1 FROM feedback_batches WHERE id=?", (batch,)).fetchone() is not None
 
 
-def pending(db):
+def pending(db, *, before=None):
     return db.execute(
         "SELECT "
         + COLUMNS
         + CURRENT
+        + (" JOIN decisions d ON d.rowid=r.decision AND d.time<? " if before else "")
         + """ WHERE NOT EXISTS (
             SELECT 1 FROM feedback_batch_members m
             WHERE m.id=r.id AND m.revision=r.revision AND m.decision=r.decision)
-            ORDER BY r.decision,r.id LIMIT 50"""
+            ORDER BY r.decision,r.id LIMIT 50""",
+        (before,) if before else (),
     ).fetchall()
 
 

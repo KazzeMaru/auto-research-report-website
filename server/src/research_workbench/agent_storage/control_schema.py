@@ -1172,6 +1172,7 @@ SAFE_RESULT_CODES = frozenset(
         "deleted",
         "duplicate",
         "ignored_stale",
+        "note_limit_reached",
         "version_conflict",
         "source_deleted",
         "source_archived",
@@ -1511,7 +1512,7 @@ class ControlPlaneStore:
                     raise ControlStoreError(exc.code, 429) from None
             usage = self._usage(db, owner_user_id, day)
             active = db.execute(
-                "SELECT count(*) FROM wb_agent_usage_ledger WHERE owner_user_id=? AND state IN ('reserved','running')",
+                "SELECT count(*) FROM wb_agent_usage_ledger WHERE owner_user_id=? AND state IN ('reserved','running') AND NOT EXISTS (SELECT 1 FROM wb_runtime_meta x WHERE x.key='agent_execution_finished:'||wb_agent_usage_ledger.turn_id)",
                 (owner_user_id,),
             ).fetchone()[0]
             if (
@@ -1584,6 +1585,11 @@ class ControlPlaneStore:
             if row is None or row["state"] not in {"reserved", "running"}:
                 raise ControlStoreError("turn_state_conflict", 409)
             self._member(db, row["owner_user_id"], row["authz_version"], write=True)
+            if db.execute(
+                "SELECT 1 FROM wb_runtime_meta WHERE key=?",
+                ("agent_execution_finished:" + turn_id,),
+            ).fetchone():
+                raise ControlStoreError("turn_state_conflict", 409)
             db.execute(
                 "UPDATE wb_agent_usage_ledger SET state='running',started=1 WHERE turn_id=?",
                 (turn_id,),
@@ -1758,7 +1764,7 @@ class ControlPlaneStore:
     def get_admin_agent_metrics(self):
         with self.connection() as db:
             row = db.execute(
-                "SELECT count(*) turn_count,COALESCE(SUM(actual_tokens),0) actual_tokens,COALESCE(SUM(actual_cost_nusd),0) actual_cost_nusd,COALESCE(SUM(state IN ('reserved','running')),0) active_executions,COALESCE(SUM(error_code IS NOT NULL),0) error_count FROM wb_agent_usage_ledger"
+                "SELECT count(*) turn_count,COALESCE(SUM(actual_tokens),0) actual_tokens,COALESCE(SUM(actual_cost_nusd),0) actual_cost_nusd,COALESCE(SUM(state IN ('reserved','running') AND NOT EXISTS (SELECT 1 FROM wb_runtime_meta x WHERE x.key='agent_execution_finished:'||wb_agent_usage_ledger.turn_id)),0) active_executions,COALESCE(SUM(error_code IS NOT NULL),0) error_count FROM wb_agent_usage_ledger"
             ).fetchone()
             return dict(row) | {
                 "active_streams": db.execute(

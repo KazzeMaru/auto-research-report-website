@@ -6,7 +6,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from . import feedback_batches as batches
 from . import feedback_recovery as recovery
@@ -92,7 +92,7 @@ class FeedbackStore:
             migrate = adopt_live_v1 and initialized.is_file() and version == 1
             if adopt_live_v1 and not migrate:
                 raise ValueError("v1 migration requires an initialized live v1 database")
-            if not fresh and version not in (2, 3) and not migrate:
+            if not fresh and version not in (2, 3, 4, 5, 6) and not migrate:
                 raise ValueError("feedback requires verified offline v1 migration or recovery")
             recovery.private_database(self.journal, create=fresh or migrate)
             recovery.attach(db, self.journal)
@@ -117,6 +117,21 @@ class FeedbackStore:
                         if statement.strip():
                             db.execute(statement)
                     db.execute("PRAGMA user_version=3")
+                if db.execute("PRAGMA user_version").fetchone()[0] == 3:
+                    from .feedback_ai_results import install
+
+                    install(db)
+                    db.execute("PRAGMA user_version=4")
+                if db.execute("PRAGMA user_version").fetchone()[0] == 4:
+                    from .feedback_ai_cycle import install
+
+                    install(db)
+                    db.execute("PRAGMA user_version=5")
+                if db.execute("PRAGMA user_version").fetchone()[0] == 5:
+                    from .feedback_improvements import install
+
+                    install(db)
+                    db.execute("PRAGMA user_version=6")
         initialized.touch(mode=0o600, exist_ok=True)
 
     @contextmanager
@@ -304,6 +319,28 @@ class FeedbackStore:
         with self.transaction(write=True) as db:
             if not batches.exists(db, batch):
                 if batches.pending(db) != rows:
+                    raise FeedbackError(409, "feedback_conflict")
+                batches.freeze(db, batch, timestamp(), rows)
+        return {"id": batch}
+
+    def freeze_cycle_batch(self, schedule, before, resolver):
+        """Freeze one reviewed page; existing membership is the durable checkpoint."""
+        with self.transaction() as db:
+            rows = batches.pending(db, before=before)
+        if not rows:
+            return None
+        identities = [(r["id"], r["revision"], r["decision"]) for r in rows]
+        batch = str(
+            uuid5(NAMESPACE_URL, "feedback-cycle:v1:" + encoded([schedule, before, identities]))
+        )
+        for row in rows:
+            try:
+                batches.verify(json.loads(row["snapshot"]), resolver)
+            except SourceResolutionError as exc:
+                raise batches.BatchSourceError(row["id"], exc.code) from None
+        with self.transaction(write=True) as db:
+            if not batches.exists(db, batch):
+                if batches.pending(db, before=before) != rows:
                     raise FeedbackError(409, "feedback_conflict")
                 batches.freeze(db, batch, timestamp(), rows)
         return {"id": batch}

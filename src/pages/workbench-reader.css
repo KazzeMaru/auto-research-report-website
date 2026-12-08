@@ -211,6 +211,20 @@ button.wb-source-chip { min-height: 2.75rem; padding-inline: .65rem; }
 .wb-selection-colors { display: flex; flex-wrap: wrap; gap: .15rem; }
 .wb-selection-colors .wb-selection-swatch { display: grid; place-items: center; padding: .35rem; }
 .wb-selection-colors .wb-selection-swatch[aria-pressed="true"] { border-color: var(--brand-primary, #14604d); box-shadow: inset 0 0 0 1px var(--brand-primary, #14604d); }
+/* Tint only the color controls; keep labels opaque and document highlights unchanged. */
+.wb-note-editor .wb-selection-swatch.wb-hl-yellow { --wb-swatch-rgb: 255, 220, 0; }
+.wb-note-editor .wb-selection-swatch.wb-hl-green { --wb-swatch-rgb: 47, 125, 90; }
+.wb-note-editor .wb-selection-swatch.wb-hl-blue { --wb-swatch-rgb: 59, 111, 212; }
+.wb-note-editor .wb-selection-swatch.wb-hl-pink { --wb-swatch-rgb: 194, 88, 139; }
+.wb-note-editor .wb-selection-swatch.wb-hl-purple { --wb-swatch-rgb: 122, 91, 181; }
+.wb-note-editor .wb-selection-colors .wb-selection-swatch:not(.wb-hl-none) {
+  background: rgba(var(--wb-swatch-rgb), .25);
+  color: var(--ink-primary, #20302d);
+}
+.wb-note-editor .wb-selection-colors .wb-selection-swatch:not(.wb-hl-none):not(:disabled):hover {
+  background: rgba(var(--wb-swatch-rgb), .35);
+  color: var(--ink-primary, #20302d);
+}
 .wb-selection-color-dot { display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border: 1px solid var(--border-strong, #baccc2); border-radius: 50%; font-weight: 700; }
 
 /* Outline, claims, notes, and memory panels remain usable in a narrow split pane. */

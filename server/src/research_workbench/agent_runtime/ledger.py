@@ -758,6 +758,36 @@ class AgentLedgerManager:
             self._settle_site(identity, 0, 0, not_sent=True, db=db)
             self._release_optional(db, identity)
 
+    def mark_execution_finished(self, turn_id):
+        """Release only concurrency, after durable terminal/deletion proof.
+
+        Unknown provider costs remain reserved in both financial ledgers.
+        """
+        turn = self.turn(turn_id)
+        with self.kb_store.connection(turn["owner_user_id"]) as db:
+            terminal = db.execute(
+                "SELECT 1 FROM agent_turns WHERE turn_id=? AND state IN ('completed','failed','cancelled')",
+                (turn_id,),
+            ).fetchone()
+            deleted = (
+                db.execute(
+                    "SELECT 1 FROM agent_sessions WHERE session_id=? AND deleted_at IS NOT NULL",
+                    (turn["session_id"],),
+                ).fetchone()
+                or db.execute(
+                    "SELECT 1 FROM kb_tombstones WHERE source_type='session' AND source_id=? AND permanently_blocked=1",
+                    (turn["session_id"],),
+                ).fetchone()
+            )
+        if not terminal and not deleted:
+            return False
+        with self.control_store.transaction() as db:
+            db.execute(
+                "INSERT OR IGNORE INTO wb_runtime_meta(key,value) VALUES(?,?)",
+                ("agent_execution_finished:" + turn_id, "true"),
+            )
+        return True
+
     def settle_turn_if_reconciled(
         self, turn_id, *, error_code=None, finalize_optional=False, provably_unsent=()
     ):
@@ -775,6 +805,7 @@ class AgentLedgerManager:
                     (turn_id,),
                 ).fetchone()
             if totals[2]:
+                self.mark_execution_finished(turn_id)
                 return turn | {"settlement_state": "pending"}
             if turn["state"] == "reserved" and not turn["started"] and error_code == "cancelled":
                 # release_unstarted_turn rechecks state and paid intents under its
@@ -885,7 +916,7 @@ class AgentLedgerManager:
                 "SELECT * FROM wb_agent_meta WHERE owner_user_id=?", (owner,)
             ).fetchone()
             active_executions = db.execute(
-                "SELECT COUNT(*) FROM wb_agent_usage_ledger WHERE owner_user_id=? AND state IN ('reserved','running')",
+                "SELECT COUNT(*) FROM wb_agent_usage_ledger WHERE owner_user_id=? AND state IN ('reserved','running') AND NOT EXISTS (SELECT 1 FROM wb_runtime_meta x WHERE x.key='agent_execution_finished:'||wb_agent_usage_ledger.turn_id)",
                 (owner,),
             ).fetchone()[0]
             streams = db.execute(

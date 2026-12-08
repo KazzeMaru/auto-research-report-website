@@ -101,6 +101,7 @@ function ReportNotesPanel(props: WorkbenchNotesPanelProps) {
   const [archivedByApi, setArchivedByApi] = useState(false);
   const [authStopped, setAuthStopped] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [quota, setQuota] = useState<import("./workbench-agent-contracts").NoteQuota>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<string | null>(null);
@@ -181,6 +182,7 @@ function ReportNotesPanel(props: WorkbenchNotesPanelProps) {
         setError(null);
         return;
       }
+      if (cause.code === "note_limit_reached") { setError("已达到每人 1000 条笔记上限，请删除不需要的笔记后再新增。已有笔记仍可编辑。"); return; }
       if (cause.status === 409 && cause.code === "version_conflict") {
         setConflict("笔记版本冲突：服务器已有更新，请刷新最新笔记后再保存或删除。");
       }
@@ -203,6 +205,7 @@ function ReportNotesPanel(props: WorkbenchNotesPanelProps) {
         const page = await notesApi.listItems({ reportId, projectId, sourceApp: WORKBENCH_NOTES_SOURCE_APP,
           ...(cursor ? { cursor } : {}) }, request.signal);
         if (!current(controller) || request.signal.aborted || listRequest.current !== request) return null;
+        if (page.quota) setQuota(page.quota);
         collected.push(...page.items);
         cursor = page.hasMore && page.nextCursor ? page.nextCursor : undefined;
         if (cursor && seen.has(cursor)) throw new Error("Repeated notes cursor");
@@ -226,6 +229,7 @@ function ReportNotesPanel(props: WorkbenchNotesPanelProps) {
     consumedDraft.current = null;
     authBlocked.current = false;
     setAuthStopped(false);
+    setQuota(undefined);
     setError(null);
     setConflict(null);
     setEditor(null);
@@ -239,6 +243,9 @@ function ReportNotesPanel(props: WorkbenchNotesPanelProps) {
     } else {
       publish(latest.current.notes ?? [], false);
       if (latest.current.notes === undefined) void loadNotes(controller);
+      else if (notesApi?.getQuota) void notesApi.getQuota(controller.signal).then(value => {
+        if (current(controller)) setQuota(value);
+      }).catch(cause => { if (current(controller)) handleError(cause,controller); });
     }
     return () => {
       controller.abort();
@@ -397,6 +404,7 @@ function ReportNotesPanel(props: WorkbenchNotesPanelProps) {
   const visible = items.filter(note => !filterSectionId || noteMatchesSectionScope(note, filterSectionId));
   return <section className="wb-notes-panel" aria-label="笔记" aria-busy={busy || loading}>
     <h3>笔记</h3>
+    {quota && <Notice>本人笔记 {quota.used} / {quota.limit} 条{quota.remaining === 0 ? " · 已达上限，可编辑或删除已有笔记，删除后可新增。" : ""}</Notice>}
     {memberRole === "viewer" && <Notice>只读角色 (Viewer)：可查看或删除本人已有笔记，不可新建或编辑</Notice>}
     {effectiveArchived && <div className="wb-reader-archived" role="status"><strong>原文已归档</strong>
       <p>原文已满 30 天归档，已隐藏原文摘录，保留你的自写笔记。</p></div>}

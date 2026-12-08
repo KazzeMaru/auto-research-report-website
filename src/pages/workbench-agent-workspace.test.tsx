@@ -126,6 +126,8 @@ beforeEach(async () => {
     }
     let match = /^\/api\/agent\/projects\/([^/]+)\/settings$/.exec(url.pathname);
     if (match) { if (method === "PATCH") settings[match[1]] = { ...settings[match[1]], ...body }; return json(settings[match[1]]); }
+    match = /^\/api\/agent\/sessions\/([^/]+)\/project$/.exec(url.pathname);
+    if (match && method === "PATCH") { const id = match[1]; sessions = sessions.map(item => item.sessionId === id ? { ...item, studyId: body.studyId } : item); details[id] = { ...details[id], studyId: body.studyId }; return json(sessions.find(item => item.sessionId === id)); }
     match = /^\/api\/agent\/sessions\/([^/]+)\/memory-mode$/.exec(url.pathname);
     if (match) {
       const result = { sessionId: match[1], memoryMode: body.memoryMode, consentVersion: body.consentVersion ?? null };
@@ -637,6 +639,12 @@ describe("@ composer, structured reference identity and reader callbacks", () =>
     expect(calls(/\/research-drafts$/, "POST")).toHaveLength(0); expect(confirmations()).toHaveLength(0); expect(turnPosts()).toHaveLength(0);
   });
 
+  it.each([false, true])("uses automatic retrieval for ordinary text in floating=%s", async floating => {
+    show("/research?project=p1&session=s1", { floating });
+    await ready();
+    await send("KV cache");
+    expect(JSON.parse(String(turnPosts()[0][1]?.body))).toMatchObject({ message: "KV cache", tool: "auto_retrieval" });
+  });
   it("public selection remains a removable draft and sends coordinates without client quote", async () => {
     const reference: StructuredReferenceChip = { id: "public:test", kind: "public_selection", label: "日报选文", dailyReportId: `daily:2026-12-02@${"a".repeat(64)}`, anchor: "pub-sel:v1?ptr=%2Fintro%2F0&s=0&e=2" };
     show("/research?project=p1&session=s1", { floating: true, initialSelection: { id: "handoff-1", reference, quote: "选中文本" } });
@@ -2094,4 +2102,48 @@ it("restores focus to a visible reader control when memory closes after a deskto
   expect(reader.contains(document.activeElement)).toBe(true);
   expect(document.activeElement?.closest(".wb-agent-mobile-tabs, [inert], [hidden]")).toBeNull();
   expect(within(reader).getByRole("button", { name: "全屏阅读" })).toBe(document.activeElement);
+});
+
+
+describe("conversation project movement", () => {
+  function transfer() {
+    const data = new Map<string, string>();
+    return { setData: (key: string, value: string) => data.set(key, value), getData: (key: string) => data.get(key) ?? "", effectAllowed: "", dropEffect: "" };
+  }
+  it("drags an ungrouped conversation into a project and persists the target", async () => {
+    show(); await ready(); const dataTransfer = transfer();
+    const row = screen.getByRole("button", { name: "独立对话" }).closest("li")!;
+    const target = screen.getByRole("button", { name: "Project B" }).closest(".wb-agent-project-heading")!;
+    fireEvent.dragStart(row, { dataTransfer }); fireEvent.dragOver(target, { dataTransfer });
+    expect(target.getAttribute("data-drop-target")).toBe("true"); fireEvent.drop(target, { dataTransfer });
+    await waitFor(() => expect(calls("/api/agent/sessions/solo/project", "PATCH")).toHaveLength(1));
+    expect(JSON.parse(String(calls("/api/agent/sessions/solo/project", "PATCH")[0][1]?.body))).toEqual({ studyId: "p2", expectedStudyId: null });
+    await waitFor(() => expect(screen.getByRole("button", { name: "独立对话" }).closest(".wb-agent-project")?.textContent).toContain("Project B"));
+    expect(screen.getByRole("button", { name: "A 第一对话" }).getAttribute("aria-current")).toBe("page");
+  });
+  it("offers keyboard movement and preserves the original group when the server rejects it", async () => {
+    show(); await ready();
+    intercept = (path, init) => path === "/api/agent/sessions/solo/project" && init.method === "PATCH" ? json({ detail: { code: "state_conflict", message: "请等待当前回答完成" } }, 409) : undefined;
+    fireEvent.click(screen.getByRole("button", { name: "对话操作：独立对话" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "移动对话：独立对话" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "目标项目" }), { target: { value: "p2" } });
+    fireEvent.click(screen.getByRole("button", { name: "移动对话" }));
+    await waitFor(() => expect(calls("/api/agent/sessions/solo/project", "PATCH")).toHaveLength(1)); await flush();
+    expect(screen.getByRole("button", { name: "独立对话" }).closest(".wb-agent-standalone")).toBeTruthy();
+  });
+  it("moves the active conversation back to ungrouped without losing the unsent text", async () => {
+    show(); await ready(); fireEvent.change(composer(), { target: { value: "还没有发送的问题" } });
+    const dataTransfer = transfer(); const row = screen.getByRole("button", { name: "A 第一对话" }).closest("li")!;
+    fireEvent.dragStart(row, { dataTransfer }); fireEvent.drop(document.querySelector(".wb-agent-standalone")!, { dataTransfer });
+    await waitFor(() => expect(calls("/api/agent/sessions/s1/project", "PATCH")).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "A 第一对话" }).closest(".wb-agent-standalone")).toBeTruthy());
+    await waitFor(() => expect(composer().disabled).toBe(false)); expect(composer().value).toBe("还没有发送的问题");
+    expect(JSON.parse(String(calls("/api/agent/sessions/s1/project", "PATCH")[0][1]?.body))).toEqual({ studyId: null, expectedStudyId: "p1" });
+  });
+  it("ignores external drag payloads and shows only one sidebar closing control", async () => {
+    show(); await ready(); const dataTransfer = transfer(); dataTransfer.setData("application/x-workbench-session", "solo");
+    fireEvent.drop(screen.getByRole("button", { name: "Project B" }).closest(".wb-agent-project-heading")!, { dataTransfer });
+    expect(calls("/api/agent/sessions/solo/project", "PATCH")).toHaveLength(0);
+    expect(screen.getAllByRole("button", { name: /折叠侧栏|关闭项目栏/ })).toHaveLength(1);
+  });
 });

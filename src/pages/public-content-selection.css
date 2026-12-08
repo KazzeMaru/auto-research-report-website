@@ -53,7 +53,14 @@
   border-radius: 8px;
   background: var(--bg-surface, Canvas);
 }
-.public-selection-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.public-selection-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(44px, 1fr);
+  gap: 8px;
+  align-items: stretch;
+}
+.public-selection-actions > .selection-feedback { display: contents; }
 .public-selection-tools button,
 .public-selection-trigger {
   min-height: 28px;
@@ -65,6 +72,20 @@
   font: inherit;
   font-size: 12px;
   cursor: pointer;
+}
+.public-selection-actions > button,
+.public-selection-actions > .selection-feedback > button {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 4px 6px;
+  line-height: 16px;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .public-selection-tools button:hover { background: var(--bg-hover, #edf1f6); }
 .public-selection-tools :focus-visible,
@@ -90,7 +111,7 @@
 .public-selection-trigger {
   position: fixed;
   top: calc(var(--header-height, 72px) + 20px);
-  right: 8px;
+  right: 48px;
   z-index: 81;
   background: var(--bg-surface, Canvas);
   color: var(--ink-primary, CanvasText);
@@ -99,8 +120,8 @@
 .public-selection-rail[data-placement="compact"] .public-selection-tools {
   position: fixed;
   top: calc(var(--header-height, 72px) + 60px);
-  right: 12px;
-  width: min(320px, calc(100vw - 24px));
+  right: 48px;
+  width: min(320px, calc(100vw - 60px));
   max-height: calc(100dvh - var(--header-height, 72px) - 80px);
   z-index: 80;
   overflow-y: auto;
@@ -128,3 +149,33 @@
 
 /* Overlay coordinates stay relative to the unchanged reading body. */
 .public-selection-body { position: relative; }
+
+/* The arrow keeps the previous cancel behavior outside the action grid. */
+.public-selection-tools .public-selection-dismiss {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  flex: 0 0 auto;
+  margin-top: 4px;
+  min-height: 32px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-secondary, CanvasText);
+}
+
+/* Indent each excerpt paragraph visually; retain the exact original text/line breaks. */
+.public-selection-excerpt { display: block; white-space: normal; }
+.public-selection-paragraph {
+  display: block;
+  min-height: 1.65em;
+  white-space: pre-wrap;
+  text-indent: 2em;
+}
+
+/* Collapse blank display rows without removing whitespace from the source string. */
+.public-selection-paragraph[data-empty="true"] {
+  min-height: 0;
+  height: 0;
+  overflow: hidden;
+}

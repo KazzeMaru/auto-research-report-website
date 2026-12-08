@@ -238,6 +238,9 @@ export class WorkbenchAgentApi extends AgentHttpClient {
   renameSession(sessionId: string, title: string, signal?: AbortSignal): Promise<AgentSession> {
     return this.request(`/api/agent/sessions/${agentPathId(sessionId)}`, { method: "PATCH", body: { title }, signal });
   }
+  moveSession(sessionId: string, studyId: string | null, expectedStudyId: string | null, signal?: AbortSignal): Promise<AgentSession> {
+    return this.request(`/api/agent/sessions/${agentPathId(sessionId)}/project`, { method: "PATCH", body: { studyId, expectedStudyId }, signal });
+  }
   async deleteSession(sessionId: string, signal?: AbortSignal): Promise<void> {
     await this.request(`/api/agent/sessions/${agentPathId(sessionId)}`, { method: "DELETE", signal });
   }

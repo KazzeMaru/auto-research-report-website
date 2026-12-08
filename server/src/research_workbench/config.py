@@ -315,6 +315,43 @@ def _section(env, cls, prefix, *, flags=(), numbers=(), integers=(), aliases=Non
 
 
 @dataclass(frozen=True)
+class FeedbackCycleConfig:
+    enabled: bool = False
+    reviewer_id: str = ""
+    first_due: str = ""
+    name: str = "feedback-preassessment"
+    interval_days: int = 7
+    poll_seconds: float = 300.0
+    max_jobs: int = 3
+    collect_limit: int = 50
+
+    def __post_init__(self):
+        if type(self.enabled) is not bool or not isinstance(self.reviewer_id, str):
+            raise ValueError("Invalid feedback cycle identity")
+        if type(self.interval_days) is not int or self.interval_days not in (7, 14):
+            raise ValueError("Feedback cycles must be weekly or fortnightly")
+        object.__setattr__(self, "poll_seconds", positive_seconds(self.poll_seconds))
+        if not 30 <= self.poll_seconds <= 3600:
+            raise ValueError("Feedback poll interval must be between 30 and 3600 seconds")
+        for value, high in ((self.max_jobs, 20), (self.collect_limit, 100)):
+            if type(value) is not int or not 1 <= value <= high:
+                raise ValueError("Invalid feedback tick limit")
+        if self.enabled:
+            if not self.reviewer_id.strip() or self.reviewer_id != self.reviewer_id.strip():
+                raise ValueError("An explicit feedback reviewer is required")
+            self.schedule()
+
+    def schedule(self):
+        from datetime import datetime
+
+        from .feedback_cycle import FeedbackSchedule
+
+        return FeedbackSchedule(
+            self.name, datetime.fromisoformat(self.first_due), self.interval_days
+        )
+
+
+@dataclass(frozen=True)
 class WorkbenchConfig:
     origin: str
     data_dir: Path
@@ -339,8 +376,14 @@ class WorkbenchConfig:
     notes: NotesConfig = field(default_factory=NotesConfig)
     cold_retention: ColdRetentionConfig = field(default_factory=ColdRetentionConfig)
     feedback_reviewer_ids: frozenset[str] = frozenset()
+    feedback_cycle: FeedbackCycleConfig = field(default_factory=FeedbackCycleConfig)
 
     def __post_init__(self):
+        if self.feedback_cycle.enabled and (
+            not self.agent.enabled
+            or self.feedback_cycle.reviewer_id not in self.feedback_reviewer_ids
+        ):
+            raise ValueError("Feedback automation requires the agent and an authorized reviewer")
         if type(self.research_strict_artifact_verification) is not bool:
             raise ValueError("invalid artifact verification policy")
         parsed = urlsplit(self.origin)
@@ -494,6 +537,14 @@ class WorkbenchConfig:
             ),
             origin=env.get("WORKBENCH_ORIGIN", ""),
             engine=EngineConfig.from_env(env),
+            feedback_cycle=_section(
+                env,
+                FeedbackCycleConfig,
+                "WORKBENCH_FEEDBACK_CYCLE_",
+                flags=("enabled",),
+                numbers=("poll_seconds",),
+                integers=("interval_days", "max_jobs", "collect_limit"),
+            ),
             feedback_reviewer_ids=frozenset(
                 uid.strip()
                 for uid in env.get("WORKBENCH_FEEDBACK_REVIEWER_IDS", "").split(",")
@@ -526,13 +577,26 @@ def authentication_config(config, environment=None):
     from .auth import AuthConfig
 
     env = os.environ if environment is None else environment
+    policy_path = config.data_dir / "read-only-users.json"
+    policy = []
+    if policy_path.exists() or policy_path.is_symlink():
+        policy = json.loads(read_private_file(policy_path, max_bytes=65536))
+        if not isinstance(policy, list) or any(not isinstance(v, str) for v in policy):
+            raise ValueError("invalid read-only account policy")
     result = AuthConfig(
         workbench_origin=config.origin,
+        local_only=flag(env.get("WORKBENCH_LOCAL_ONLY", "0")),
+        read_only_user_ids=frozenset(policy)
+        | frozenset(
+            filter(
+                None, (v.strip() for v in env.get("WORKBENCH_READ_ONLY_USER_IDS", "").split(","))
+            )
+        ),
         github_client_id=env.get("WORKBENCH_GITHUB_CLIENT_ID", ""),
         github_client_secret=env.get("WORKBENCH_GITHUB_CLIENT_SECRET", ""),
-        bootstrap_github_id=integer(
-            env.get("WORKBENCH_BOOTSTRAP_GITHUB_ID"), "bootstrap_github_id", 1, 2**63 - 1
-        ),
+        bootstrap_github_id=None
+        if flag(env.get("WORKBENCH_LOCAL_ONLY", "0"))
+        else integer(env.get("WORKBENCH_BOOTSTRAP_GITHUB_ID"), "bootstrap_github_id", 1, 2**63 - 1),
         development_http=config.allow_loopback_http and config.origin.startswith("http://"),
         session_absolute_seconds=integer(
             env.get("WORKBENCH_SESSION_ABSOLUTE_SECONDS", str(7 * 86400)),

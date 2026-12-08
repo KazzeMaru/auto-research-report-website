@@ -45,14 +45,14 @@ it("captures topic DOM text against a hashed snapshot and hands only fixed coord
   fireEvent.pointerUp(paragraph);
   fireEvent.click(await screen.findByRole("button", {name: "展开选文面板"}));
   const panel = screen.getByRole("complementary", {name: "原文选取"});
-  await waitFor(() => expect(within(panel).getByRole("button", {name: "放入 AI 助手"})).toBeTruthy());
+  await waitFor(() => expect(within(panel).getByRole("button", {name: "放入AI助手"})).toBeTruthy());
   // Native pointerup and the delayed selectionchange may describe the same range.
   // Reprocessing it must not collapse the shared panel or reset its actions.
   fireEvent.pointerUp(paragraph);
   await new Promise(resolve => setTimeout(resolve, 200));
   expect(screen.getByRole("button", {name: "展开选文面板"}).getAttribute("aria-expanded")).toBe("true");
   expect(openSelection).not.toHaveBeenCalled();
-  fireEvent.click(within(panel).getByRole("button", {name: "放入 AI 助手"}));
+  fireEvent.click(within(panel).getByRole("button", {name: "放入AI助手"}));
   expect(openSelection).toHaveBeenCalledWith({id: expect.any(String), kind: "public_selection", label: "专题选文",
     dailyReportId: `page:topics-sample@${version}`, anchor: "pub-sel:v1?ptr=%2Fblocks%2F1&s=1&e=2"}, "😀");
   expect(fetcher.mock.calls.every(([url]) => !url.includes("/api/"))).toBe(true);

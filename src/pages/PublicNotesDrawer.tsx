@@ -85,6 +85,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<PrivateNoteItem[]>([]);
   const [truncated, setTruncated] = useState(false);
+  const [quota, setQuota] = useState<import("./workbench-agent-contracts").NoteQuota>();
   const [loading, setLoading] = useState(false);
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -124,7 +125,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
 
   const fetchAll = useCallback(async (signal?: AbortSignal) => {
     const client = apiRef.current;
-    if (!client || !session) return { items: [] as PrivateNoteItem[], truncated: false };
+    if (!client || !session) return { items: [] as PrivateNoteItem[], quota: undefined, truncated: false };
     return loadPublicNotes(client, signal);
   }, [session?.member.user_id, session?.member.authz_version, Boolean(session)]);
 
@@ -139,7 +140,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
       const result = await fetchAll(controller.signal);
       if (!controller.signal.aborted) {
         setItems(result.items);
-        setTruncated(result.truncated);
+        setTruncated(result.truncated); setQuota(result.quota);
         setLoadedOnce(true);
       }
     } catch (caught) {
@@ -157,7 +158,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
     setFocusGroup(null);
     setError(null);
     setConflict(null);
-    setItems([]); setLoadedOnce(false); setTruncated(false); setBusy(false); setDeleting(null);
+    setItems([]); setQuota(undefined); setLoadedOnce(false); setTruncated(false); setBusy(false); setDeleting(null);
     listAbort.current?.abort();
   }, [identity, session?.member.user_id, session?.member.authz_version]);
 
@@ -219,6 +220,13 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
     if (selection) onSelectionHandled();
   }, [selection, onSelectionHandled]);
 
+  // Feedback and notes share the right reading edge, but keep independent drafts.
+  useEffect(() => {
+    const feedbackOpened = () => { restoreFocus.current = false; setOpen(false); };
+    document.addEventListener("public-feedback-open", feedbackOpened);
+    return () => document.removeEventListener("public-feedback-open", feedbackOpened);
+  }, []);
+
   // Outside clicks collapse the panel, preserving the editor and its unsaved draft.
   useEffect(() => {
     if (!open) return;
@@ -255,7 +263,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
       const result = await fetchAll();
       if (token !== saveToken.current) return;
       setItems(result.items);
-      setTruncated(result.truncated);
+      setTruncated(result.truncated); setQuota(result.quota);
       const latest = result.items
         .map((item) => publicNoteView(item))
         .find((view): view is PublicNoteView => view?.externalNoteId === externalNoteId);
@@ -272,7 +280,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
           attemptSig: "",
         }
         : previous);
-      setConflict(`这条笔记已在别处更新（当前服务器版本 ${latest.version}）。已读取最新版本号，确认内容后可再次保存。`);
+      setConflict("这条笔记已在别处更新。已读取最新记录，确认内容后可再次保存。");
     } catch (caught) {
       if (token === saveToken.current) setError(explainNotesError(caught));
     }
@@ -384,7 +392,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
 
   const remove = useCallback(async (view: PublicNoteView) => {
     const client = apiRef.current;
-    if (!client || !window.confirm(`删除这条笔记（版本 ${view.version}）？`)) return;
+    if (!client || !window.confirm("删除这条笔记？")) return;
     const token = ++saveToken.current;
     saveAbort.current?.abort(); const controller=new AbortController(); saveAbort.current=controller;
     setDeleting(view.externalNoteId);
@@ -425,7 +433,6 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
         <div className="public-notes-meta">
           {view.tags.map((tag) => <span key={tag} className="public-notes-tag">#{tag}</span>)}
           <time dateTime={view.updatedAt}>{view.updatedAt.slice(0, 10)}</time>
-          <span>版本 {view.version}</span>
         </div>
         <div className="public-notes-actions">
           {href ? <a href={href}>查看原文</a> : <span className="public-notes-muted">原文定位不可用</span>}
@@ -467,6 +474,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
           </div>
           <button ref={closeButton} type="button" className="public-notes-close" onClick={close} aria-label="关闭笔记面板">×</button>
         </header>
+        {session && quota && <p className="public-notes-empty" role="status">本人笔记 {quota.used} / {quota.limit} 条{quota.remaining === 0 ? " · 已达上限，可编辑或删除已有笔记，删除后可新增。" : ""}</p>}
         {!session ? (
           <div className="public-notes-empty">
             <p>请先{login ? <a href={login}>登录工作台</a> : "在工作台登录"}后使用笔记。</p>
@@ -499,12 +507,12 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
                 <button type="button" className="public-notes-back" onClick={() => setFocusGroup(null)}>返回全部笔记</button>
               </div>
             ) : null}
-            {!loading && visibleNotes.length === 0 ? (
+            {!loading && !error && loadedOnce && visibleNotes.length === 0 ? (
               <p className="public-notes-empty">
-                {focusGroup ? "这段内容的笔记已全部删除。" : "这个版本还没有笔记。选中正文文字后点「添加笔记」。"}
+                {focusGroup ? "这段内容的笔记已全部删除。" : "当前没有笔记。选中正文文字后点「添加笔记」。"}
               </p>
             ) : null}
-            {truncated && !focusGroup ? <p className="public-notes-empty">笔记较多，仅显示最近 1000 条。</p> : null}
+            {truncated && !focusGroup ? <p className="public-notes-empty">部分笔记尚未加载完成，请刷新后重试。</p> : null}
             <ul className="public-notes-list">{visibleNotes.map(renderNote)}</ul>
             {!focusGroup && groups.otherVersions.length > 0 ? (
               <details className="public-notes-versions">

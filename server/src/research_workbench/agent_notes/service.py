@@ -30,6 +30,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..agent_storage.control_schema import _verify_pat_secret
 from ..agent_storage.note_lifecycle import changes_since, install_catalog_tracking, owner_revision
+from ..agent_storage.note_quota import active_note_count
 from ..agent_storage.note_sync import (
     EXPIRY_MIGRATION,
     EXPORT_FILTER_FIELDS,
@@ -41,6 +42,8 @@ from ..agent_storage.note_sync import (
 )
 from ..agent_storage.note_targets import ARCHIVAL_REDACTION_REVISION, sanitize_report_target
 from ..agent_storage.user_kb_store import (
+    MAX_ACTIVE_NOTES,
+    NoteLimitError,
     SourceArchivedError,
     SourceDeletedError,
     VersionConflictError,
@@ -611,7 +614,12 @@ class NotesService:
         )
         if current:
             response["currentVersion"] = current["version"]
-        if status in {"version_conflict", "source_deleted", "report_archived"}:
+        if status in {
+            "version_conflict",
+            "source_deleted",
+            "report_archived",
+            "note_limit_reached",
+        }:
             response["errorCode"] = status
         return response
 
@@ -863,10 +871,17 @@ class NotesService:
                     note_id=note_id,
                     now=self.clock(),
                 )
-        except (SourceDeletedError, SourceArchivedError, VersionConflictError) as error:
+        except (
+            SourceDeletedError,
+            SourceArchivedError,
+            VersionConflictError,
+            NoteLimitError,
+        ) as error:
             db.execute(f"ROLLBACK TO {savepoint}")
             db.execute(f"RELEASE {savepoint}")
-            status = "version_conflict"
+            status = (
+                "note_limit_reached" if isinstance(error, NoteLimitError) else "version_conflict"
+            )
             if isinstance(error, SourceDeletedError):
                 self._barrier(db, owner, event)
                 status = "source_deleted"
@@ -1053,7 +1068,8 @@ class NotesService:
             self.current_member(member)
         if "errorCode" in outcome:
             raise NotesError(
-                409 if outcome["status"] == "version_conflict" else 410, outcome["errorCode"]
+                409 if outcome["status"] in {"version_conflict", "note_limit_reached"} else 410,
+                outcome["errorCode"],
             )
         return response
 
@@ -1268,6 +1284,10 @@ class NotesService:
                     db, member, event, raw_event=raw_event, trusted_retention=True
                 )
                 results.append(outcome)
+            if any(result["status"] == "note_limit_reached" for result in results):
+                # Leave the provider cursor unchanged: retry this whole page after
+                # space is freed rather than silently dropping rejected imports.
+                raise NotesError(409, "note_limit_reached")
             completed = 0
             if reconciliation:
                 reconciliation["seen_hashes"] = sorted(
@@ -1823,7 +1843,13 @@ class NotesService:
                     "nextCursor": checkpoint,
                     "hasMore": has_more,
                 }
+            total = active_note_count(db)
             return {
+                "quota": {
+                    "used": total,
+                    "limit": MAX_ACTIVE_NOTES,
+                    "remaining": max(0, MAX_ACTIVE_NOTES - total),
+                },
                 "items": [item for _, item in page],
                 "nextCursor": checkpoint,
                 "hasMore": has_more,

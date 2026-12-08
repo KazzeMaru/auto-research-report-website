@@ -4,13 +4,16 @@ from datetime import date, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import feedback_ai_jobs, feedback_handoff, feedback_improvements
+from .agent_runtime.answer_llm import AnswerLLMError
 from .auth.service import require_member
 from .feedback_batches import BatchSourceError
 from .feedback_store import FeedbackError
 from .public_content_source import SourceResolutionError
+from .site_budget import SiteBudgetError
 
 
 class StrictInput(BaseModel):
@@ -42,6 +45,21 @@ class Edit(Evaluation, Revision):
     pass
 
 
+class ReconcileJob(StrictInput):
+    expectedState: Literal["blocked", "running"]
+
+
+class ImprovementVersion(StrictInput):
+    expectedVersion: int = Field(ge=0)
+
+
+class ImprovementDraft(ImprovementVersion):
+    guidance: str = Field(min_length=1, max_length=4000)
+    hypothesis: str = Field(min_length=1, max_length=4000)
+    taskId: str = Field(min_length=1, max_length=200)
+    baselineVersion: str = Field(pattern="^[a-f0-9]{40}$")
+
+
 class Decision(Revision):
     category: Literal[
         "website", "content_error", "expression", "generation_pattern", "quality_example"
@@ -66,6 +84,14 @@ def reject(status, code):
         )
     if code == "no_batch_material":
         return HTTPException(status, {"code": code, "message": "暂无已审核且尚未冻结的正文材料。"})
+    if code == "summary_scope_required":
+        return HTTPException(
+            status,
+            {
+                "code": code,
+                "message": "生成器的摘要指导会同时应用于生成与重新选材。请使用 daily-summary:bound-pair 明确批准这两个阶段。",
+            },
+        )
     return HTTPException(status, {"code": code, "message": messages[status]})
 
 
@@ -87,7 +113,7 @@ def guarded(operation, *args, **kwargs):
         raise reject(404 if exc.code == "source_unavailable" else 422, exc.code) from None
 
 
-def build_feedback_router(store, resolver, reviewer_ids):
+def build_feedback_router(store, resolver, reviewer_ids, *, ai=None):
     router = APIRouter(prefix="/api/feedback/v1")
 
     def writer(member=Depends(require_member)):
@@ -208,6 +234,206 @@ def build_feedback_router(store, resolver, reviewer_ids):
     @router.get("/review/batches/{batch}")
     def read_batch(batch: UUID, member=Depends(reviewer)):
         return guarded(store.read_batch, str(batch), resolver)
+
+    async def run_ai(request, member, operation, *args, request_key):
+        if ai is None:
+            raise HTTPException(
+                503, {"code": "missing_api_key", "message": "尚未配置反馈评估模型。"}
+            )
+
+        def authorize():
+            current = reviewer(require_member(request))
+            if current.user_id != member.user_id:
+                raise reject(403, "reviewer_required")
+
+        try:
+            return await operation(
+                *args, actor=member.user_id, request_key=request_key, authorize=authorize
+            )
+        except FeedbackError as exc:
+            raise reject(exc.status, exc.code) from None
+        except SourceResolutionError as exc:
+            raise reject(422, exc.code) from None
+        except SiteBudgetError:
+            raise HTTPException(
+                429, {"code": "site_budget_exhausted", "message": "模型调用额度暂不可用。"}
+            ) from None
+        except AnswerLLMError as exc:
+            raise HTTPException(
+                503,
+                {"code": exc.code, "message": "未获得可核验的模型建议；没有自动采纳或修改内容。"},
+            ) from None
+
+    def current_reviewer(request, expected):
+        member = reviewer(require_member(request))
+        if member.user_id != expected:
+            raise reject(403, "reviewer_required")
+
+    @router.get("/review/batches/{batch}/handoff")
+    def batch_handoff(
+        batch: UUID,
+        request: Request,
+        baselineVersion: Annotated[str, Query(pattern="^[a-f0-9]{40}$")],
+        member=Depends(reviewer),
+    ):
+        return guarded(
+            feedback_handoff.build,
+            store,
+            resolver,
+            str(batch),
+            baselineVersion,
+            lambda: current_reviewer(request, member.user_id),
+        )
+
+    @router.get("/review/ai-jobs")
+    def ai_jobs(
+        request: Request,
+        state: Literal["queued", "running", "evaluated", "blocked", "invalidated"] | None = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        offset: Annotated[int, Query(ge=0, le=1000000)] = 0,
+        member=Depends(reviewer),
+    ):
+        result = guarded(
+            feedback_ai_jobs.browse, store, member.user_id, state=state, limit=limit, offset=offset
+        )
+        current_reviewer(request, member.user_id)
+        return result
+
+    @router.get("/review/ai-jobs/{job}")
+    def ai_job(job: UUID, request: Request, member=Depends(reviewer)):
+        result = guarded(feedback_ai_jobs.detail, store, member.user_id, str(job))
+        current_reviewer(request, member.user_id)
+        return result
+
+    def improvement_call(request, member, operation, job, *args, **kwargs):
+        if ai is None:
+            raise HTTPException(
+                503, {"code": "model_not_configured", "message": "反馈模型服务尚未配置。"}
+            )
+        return guarded(
+            operation,
+            ai,
+            member.user_id,
+            str(job),
+            *args,
+            authorize=lambda: current_reviewer(request, member.user_id),
+            **kwargs,
+        )
+
+    @router.get("/review/ai-jobs/{job}/improvement")
+    def read_improvement(job: UUID, request: Request, member=Depends(reviewer)):
+        return improvement_call(request, member, feedback_improvements.read, job)
+
+    @router.put("/review/ai-jobs/{job}/improvement")
+    def save_improvement(
+        job: UUID, body: ImprovementDraft, request: Request, member=Depends(reviewer)
+    ):
+        return improvement_call(
+            request,
+            member,
+            feedback_improvements.change,
+            job,
+            body.expectedVersion,
+            body.model_dump(exclude={"expectedVersion"}),
+        )
+
+    @router.post("/review/ai-jobs/{job}/improvement/approve")
+    def approve_improvement(
+        job: UUID, body: ImprovementVersion, request: Request, member=Depends(reviewer)
+    ):
+        return improvement_call(
+            request,
+            member,
+            feedback_improvements.change,
+            job,
+            body.expectedVersion,
+            None,
+            approve=True,
+        )
+
+    @router.get("/review/ai-jobs/{job}/improvement/export")
+    def export_improvement(job: UUID, request: Request, member=Depends(reviewer)):
+        return improvement_call(request, member, feedback_improvements.export, job)
+
+    @router.get("/review/ai-jobs/{job}/evaluation")
+    def ai_job_evaluation(job: UUID, request: Request, member=Depends(reviewer)):
+        if ai is None:
+            raise reject(404, "evaluation_not_found")
+        return guarded(
+            feedback_ai_jobs.evaluation,
+            ai,
+            member.user_id,
+            str(job),
+            lambda: current_reviewer(request, member.user_id),
+        )
+
+    @router.post("/review/ai-jobs/{job}/reconcile")
+    def reconcile_ai_job(job: UUID, body: ReconcileJob, request: Request, member=Depends(reviewer)):
+        if ai is None:
+            raise reject(404, "evaluation_not_found")
+        return guarded(
+            feedback_ai_jobs.reconcile,
+            ai,
+            member.user_id,
+            str(job),
+            body.expectedState,
+            lambda: current_reviewer(request, member.user_id),
+        )
+
+    @router.get("/review/ai-evaluation")
+    def saved_evaluation(
+        request: Request,
+        idempotency_key: Annotated[str, Header(min_length=1, max_length=128)],
+        member=Depends(reviewer),
+    ):
+        if ai is None:
+            raise reject(404, "evaluation_not_found")
+
+        def authorize():
+            current = reviewer(require_member(request))
+            if current.user_id != member.user_id:
+                raise reject(403, "reviewer_required")
+
+        return guarded(
+            ai.read_saved,
+            actor=member.user_id,
+            request_key=idempotency_key,
+            authorize=authorize,
+        )
+
+    @router.post("/review/items/{fid}/ai-evaluation")
+    async def evaluate_item(
+        fid: str,
+        body: Revision,
+        request: Request,
+        expectedDecisionVersion: Annotated[int, Query(ge=0)],
+        idempotency_key: Annotated[str, Header(min_length=1, max_length=128)],
+        member=Depends(reviewer),
+    ):
+        return await run_ai(
+            request,
+            member,
+            ai.evaluate_item if ai else None,
+            fid,
+            body.expectedRevision,
+            expectedDecisionVersion,
+            request_key=idempotency_key,
+        )
+
+    @router.post("/review/batches/{batch}/ai-evaluation")
+    async def evaluate_batch(
+        batch: UUID,
+        request: Request,
+        idempotency_key: Annotated[str, Header(min_length=1, max_length=128)],
+        member=Depends(reviewer),
+    ):
+        return await run_ai(
+            request,
+            member,
+            ai.evaluate_batch if ai else None,
+            str(batch),
+            request_key=idempotency_key,
+        )
 
     @router.get("/review/items/{fid}")
     def review_detail(fid: str, member=Depends(reviewer)):

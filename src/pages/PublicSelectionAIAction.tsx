@@ -14,5 +14,5 @@ export default function PublicSelectionAIAction({ selection, disabled = false, o
       dailyReportId: selection.target.dailyReportId, anchor: selection.target.anchor,
     }, selection.highlightText);
     onPrepared?.();
-  }}>放入 AI 助手</button>;
+  }}>放入AI助手</button>;
 }
