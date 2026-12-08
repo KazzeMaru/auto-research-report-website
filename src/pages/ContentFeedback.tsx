@@ -5,6 +5,7 @@ import type { WorkbenchApi } from "./workbench-api";
 import { EvaluationForm, reasonLabels } from "./SelectionFeedback";
 import { parseSourceIdentity, publicSelectionPath } from "./public-content-source";
 import type { FeedbackDetail, FeedbackPage, ReviewDetail, ReviewPage, ReviewGroups } from "./content-feedback-types";
+import ContentFeedbackAI from "./ContentFeedbackAI";
 import ContentFeedbackBatches, { routeLabels, type Category } from "./ContentFeedbackBatches";
 import "./content-feedback.css";
 
@@ -135,6 +136,7 @@ function FeedbackWorkspace({ api, writable }: { api: WorkbenchApi; writable: boo
       <label>提交起日（UTC）<input name="since" type="date" defaultValue={criteria.since} /></label>
       <label>提交止日（UTC）<input name="through" type="date" defaultValue={criteria.through} /></label>
       <button>应用筛选</button></form></details></div>}
+    {!id && review && allowed && <ContentFeedbackAI api={api} refreshKey={refresh} inspect={nextId => navigate(true, nextId)} />}
     {!id && review && allowed && <ContentFeedbackBatches api={api} inspect={nextId => navigate(true, nextId)} />}
     {!id && review && page && "groups" in page && <ReviewSummary page={page} />}
     {!id && page && <section className="feedback-card"><header><h2>{review ? "审核队列" : "提交记录"}</h2><span>{page.total} 条记录</span></header>
