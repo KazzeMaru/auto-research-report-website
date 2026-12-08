@@ -240,6 +240,27 @@ def build_feedback_router(store, resolver, reviewer_ids, *, ai=None):
                 {"code": exc.code, "message": "未获得可核验的模型建议；没有自动采纳或修改内容。"},
             ) from None
 
+    @router.get("/review/ai-evaluation")
+    def saved_evaluation(
+        request: Request,
+        idempotency_key: Annotated[str, Header(min_length=1, max_length=128)],
+        member=Depends(reviewer),
+    ):
+        if ai is None:
+            raise reject(404, "evaluation_not_found")
+
+        def authorize():
+            current = reviewer(require_member(request))
+            if current.user_id != member.user_id:
+                raise reject(403, "reviewer_required")
+
+        return guarded(
+            ai.read_saved,
+            actor=member.user_id,
+            request_key=idempotency_key,
+            authorize=authorize,
+        )
+
     @router.post("/review/items/{fid}/ai-evaluation")
     async def evaluate_item(
         fid: str,

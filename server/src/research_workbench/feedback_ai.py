@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from . import feedback_ai_results as receipts
 from .agent_runtime.answer_llm import AnswerLLMError
 from .feedback_batches import verify
 from .feedback_store import FeedbackError, encoded
@@ -70,13 +71,36 @@ class FeedbackAI:
         ]
         return await self.evaluate(refs, actor=actor, request_key=request_key, authorize=authorize)
 
+    def read_saved(self, *, actor, request_key, authorize):
+        authorize()
+        saved = receipts.read(self.store, actor, request_key)
+        if saved is None:
+            raise FeedbackError(404, "evaluation_not_found")
+        materials = self.materials(saved["refs"])
+        fingerprint = hashlib.sha256(encoded(materials).encode()).hexdigest()
+        if fingerprint != saved["fingerprint"]:
+            raise FeedbackError(409, "feedback_conflict")
+        authorize()
+        # A revocation may occur while resolving the sealed source or refreshing
+        # authorization. Check the durable receipt again before exposing its text.
+        if receipts.read(self.store, actor, request_key) != saved:
+            raise FeedbackError(409, "feedback_conflict")
+        return saved["result"]
+
     async def evaluate(self, refs, *, actor, request_key, authorize):
-        if self.client is None or not self.client.config.configured:
-            raise AnswerLLMError("missing_api_key", delivery_state="not_sent")
         if not 1 <= len(refs) <= 50 or len(set(refs)) != len(refs):
             raise FeedbackError(422, "invalid_material")
+        refs = sorted(refs)
+        authorize()
         materials = self.materials(refs)
         fingerprint = hashlib.sha256(encoded(materials).encode()).hexdigest()
+        saved = receipts.read(self.store, actor, request_key)
+        if saved is not None:
+            if saved["fingerprint"] != fingerprint or saved["refs"] != refs:
+                raise FeedbackError(409, "idempotency_conflict")
+            return self.read_saved(actor=actor, request_key=request_key, authorize=authorize)
+        if self.client is None or not self.client.config.configured:
+            raise AnswerLLMError("missing_api_key", delivery_state="not_sent")
         messages = [
             {
                 "role": "system",
@@ -102,9 +126,7 @@ class FeedbackAI:
         )  # Size rejection precedes budget reservation.
         tokens = len(encoded(payload).encode()) + self.client.config.max_tokens + 1024
         cost = max(self.client.config.max_cost_nusd, tokens * 10000)
-        identity = (
-            "feedback-ai:" + hashlib.sha256(encoded([actor, request_key]).encode()).hexdigest()
-        )
+        identity = receipts.identity(actor, request_key)
         # Reuse the site wallet's durable writer lock; no new wallet or database.
         with self.budget.store.transaction() as db:
             if self.budget._read(db, "call:" + identity) is not None:
@@ -156,7 +178,7 @@ class FeedbackAI:
                 ):
                     raise AnswerLLMError("invalid_response")
             revalidate()
-            return {
+            response = {
                 "status": "suggested",
                 "policyVersion": POLICY,
                 "materialSha256": fingerprint,
@@ -173,6 +195,8 @@ class FeedbackAI:
                     "costNusd": result.cost_nusd,
                 },
             }
+            receipts.save(self.store, actor, request_key, refs, fingerprint, response)
+            return response
         except (Exception, asyncio.CancelledError) as exc:
             if not admitted or isinstance(exc, AnswerLLMError) and exc.delivery_state == "not_sent":
                 self.budget.settle(identity, tokens=0, cost_nusd=0, not_sent=True, track="agent")
