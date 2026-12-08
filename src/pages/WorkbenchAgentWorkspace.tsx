@@ -654,7 +654,7 @@ function AgentWorkspaceSession(props: WorkbenchAgentWorkspaceProps) {
     } catch (error) { onError(error instanceof AgentApiError ? error : new AgentApiError("执行流连接未能确认。", "stream_failed", 0, { failureCategory: "status_unknown" })); }
   }
   function composerInput(composer: typeof state.composer): CreateAgentTurnInput {
-    return { message: composer.text.trim(), tool: composer.selectedSkill ?? (props.floating && !composer.text.trim().startsWith("@") ? "auto_retrieval" : undefined),
+    return { message: composer.text.trim(), tool: composer.selectedSkill ?? (!composer.text.trim().startsWith("@") ? "auto_retrieval" : undefined),
       ...(composer.selectedSkill === "note_lookup" && composer.noteLookup ? { arguments: { ...composer.noteLookup } } : {}),
       ...(composer.selectedSkill === "feedback_lookup" ? { arguments: composer.feedbackLookup ? { ...composer.feedbackLookup } : { query: "", offset: 0, limit: 10 } } : {}),
       references: composer.references.map(item => ({ ...item })) };

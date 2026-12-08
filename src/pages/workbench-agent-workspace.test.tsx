@@ -639,6 +639,12 @@ describe("@ composer, structured reference identity and reader callbacks", () =>
     expect(calls(/\/research-drafts$/, "POST")).toHaveLength(0); expect(confirmations()).toHaveLength(0); expect(turnPosts()).toHaveLength(0);
   });
 
+  it.each([false, true])("uses automatic retrieval for ordinary text in floating=%s", async floating => {
+    show("/research?project=p1&session=s1", { floating });
+    await ready();
+    await send("KV cache");
+    expect(JSON.parse(String(turnPosts()[0][1]?.body))).toMatchObject({ message: "KV cache", tool: "auto_retrieval" });
+  });
   it("public selection remains a removable draft and sends coordinates without client quote", async () => {
     const reference: StructuredReferenceChip = { id: "public:test", kind: "public_selection", label: "日报选文", dailyReportId: `daily:2026-12-02@${"a".repeat(64)}`, anchor: "pub-sel:v1?ptr=%2Fintro%2F0&s=0&e=2" };
     show("/research?project=p1&session=s1", { floating: true, initialSelection: { id: "handoff-1", reference, quote: "选中文本" } });
