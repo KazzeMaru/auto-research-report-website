@@ -466,10 +466,28 @@ def create_app(
                     runtime_router.service.feedback_store = FeedbackStore(
                         config.data_dir, config.revocation_dir
                     )
+                    from dataclasses import replace
+
+                    from .agent_runtime.answer_llm import OpenAICompatibleAnswerLLMClient
+                    from .feedback_ai import FeedbackAI
+
+                    feedback_client = None
+                    if config.answer_llm.configured:
+                        feedback_client = OpenAICompatibleAnswerLLMClient(
+                            replace(config.answer_llm, max_tokens=4096)
+                        )
+                        owned_clients.append(feedback_client)
+                    feedback_ai = FeedbackAI(
+                        runtime_router.service.feedback_store,
+                        notes_router.service.public_source_resolver,
+                        feedback_client,
+                        application.state.site_budget,
+                    )
                     feedback_router = build_feedback_router(
                         runtime_router.service.feedback_store,
                         notes_router.service.public_source_resolver,
                         config.feedback_reviewer_ids,
+                        ai=feedback_ai,
                     )
                     outbox = AgentOutboxWorker(
                         control_store,

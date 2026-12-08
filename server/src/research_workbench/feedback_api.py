@@ -4,13 +4,15 @@ from datetime import date, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from .agent_runtime.answer_llm import AnswerLLMError
 from .auth.service import require_member
 from .feedback_batches import BatchSourceError
 from .feedback_store import FeedbackError
 from .public_content_source import SourceResolutionError
+from .site_budget import SiteBudgetError
 
 
 class StrictInput(BaseModel):
@@ -87,7 +89,7 @@ def guarded(operation, *args, **kwargs):
         raise reject(404 if exc.code == "source_unavailable" else 422, exc.code) from None
 
 
-def build_feedback_router(store, resolver, reviewer_ids):
+def build_feedback_router(store, resolver, reviewer_ids, *, ai=None):
     router = APIRouter(prefix="/api/feedback/v1")
 
     def writer(member=Depends(require_member)):
@@ -208,6 +210,69 @@ def build_feedback_router(store, resolver, reviewer_ids):
     @router.get("/review/batches/{batch}")
     def read_batch(batch: UUID, member=Depends(reviewer)):
         return guarded(store.read_batch, str(batch), resolver)
+
+    async def run_ai(request, member, operation, *args, request_key):
+        if ai is None:
+            raise HTTPException(
+                503, {"code": "missing_api_key", "message": "尚未配置反馈评估模型。"}
+            )
+
+        def authorize():
+            current = reviewer(require_member(request))
+            if current.user_id != member.user_id:
+                raise reject(403, "reviewer_required")
+
+        try:
+            return await operation(
+                *args, actor=member.user_id, request_key=request_key, authorize=authorize
+            )
+        except FeedbackError as exc:
+            raise reject(exc.status, exc.code) from None
+        except SourceResolutionError as exc:
+            raise reject(422, exc.code) from None
+        except SiteBudgetError:
+            raise HTTPException(
+                429, {"code": "site_budget_exhausted", "message": "模型调用额度暂不可用。"}
+            ) from None
+        except AnswerLLMError as exc:
+            raise HTTPException(
+                503,
+                {"code": exc.code, "message": "未获得可核验的模型建议；没有自动采纳或修改内容。"},
+            ) from None
+
+    @router.post("/review/items/{fid}/ai-evaluation")
+    async def evaluate_item(
+        fid: str,
+        body: Revision,
+        request: Request,
+        expectedDecisionVersion: Annotated[int, Query(ge=0)],
+        idempotency_key: Annotated[str, Header(min_length=1, max_length=128)],
+        member=Depends(reviewer),
+    ):
+        return await run_ai(
+            request,
+            member,
+            ai.evaluate_item if ai else None,
+            fid,
+            body.expectedRevision,
+            expectedDecisionVersion,
+            request_key=idempotency_key,
+        )
+
+    @router.post("/review/batches/{batch}/ai-evaluation")
+    async def evaluate_batch(
+        batch: UUID,
+        request: Request,
+        idempotency_key: Annotated[str, Header(min_length=1, max_length=128)],
+        member=Depends(reviewer),
+    ):
+        return await run_ai(
+            request,
+            member,
+            ai.evaluate_batch if ai else None,
+            str(batch),
+            request_key=idempotency_key,
+        )
 
     @router.get("/review/items/{fid}")
     def review_detail(fid: str, member=Depends(reviewer)):
