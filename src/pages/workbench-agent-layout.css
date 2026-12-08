@@ -190,3 +190,7 @@
 .wb-agent-workspace .wb-report-tools summary { cursor: pointer; }
 .wb-agent-workspace:has(.wb-agent-send:not(:disabled), .wb-agent-research-confirmation) .wb-agent-new-actions > .wb-agent-primary { background: transparent; color: var(--ink-primary); border-color: var(--border-default); }
 .wb-agent-workspace:has(.wb-agent-research-confirmation) .wb-agent-send:not(:disabled) { background: var(--bg-subtle); color: var(--ink-secondary); border-color: var(--border-default); }
+
+
+.wb-agent-workspace .wb-agent-session[draggable="true"] { cursor: grab; }
+.wb-agent-workspace [data-drop-target="true"] { outline: 2px solid var(--brand-primary); outline-offset: -2px; border-radius: var(--radius-sm); background: var(--brand-soft); }

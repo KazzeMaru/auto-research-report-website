@@ -201,6 +201,72 @@ class SessionService:
                 service.kb_store._bump(db)
                 return self.summary(owner, session_id)
 
+    def move(self, owner, session_id, study_id, expected_study_id, epoch, session_hash):
+        for value in (study_id, expected_study_id):
+            if value is not None and (
+                not isinstance(value, str) or not value.strip() or len(value) > 200
+            ):
+                raise fail("invalid_request")
+        service = self.runtime
+        with service.control_store.transaction() as control:
+            service.ledger.authorize(
+                owner, epoch, write=True, auth_session_hash=session_hash, db=control
+            )
+            if (
+                study_id is not None
+                and not control.execute(
+                    "SELECT 1 FROM wb_research_studies WHERE id=? AND owner_user_id=?",
+                    (study_id, owner),
+                ).fetchone()
+            ):
+                raise fail("not_found")
+            with service.kb_store.transaction(owner) as db:
+                session = service.live_session(owner, session_id)
+                if session["archived_at"] is not None:
+                    raise fail("state_conflict")
+                if session["study_id"] == study_id:
+                    return self.summary(owner, session_id)
+                if session["study_id"] != expected_study_id:
+                    raise fail("state_conflict")
+                # Share the reservation lock with turn creation. Do not change a
+                # running turn's retrieval scope, including a reserved unseen turn.
+                for turn in control.execute(
+                    "SELECT turn_id FROM wb_agent_usage_ledger WHERE owner_user_id=? AND session_id=? AND state IN ('reserved','running')",
+                    (owner, session_id),
+                ):
+                    terminal = db.execute(
+                        "SELECT 1 FROM agent_turns WHERE turn_id=? AND state IN ('completed','failed','cancelled')",
+                        (turn[0],),
+                    ).fetchone()
+                    if not terminal:
+                        raise fail("state_conflict")
+                if db.execute(
+                    "SELECT 1 FROM agent_turns WHERE session_id=? AND state IN ('prepared','running')",
+                    (session_id,),
+                ).fetchone():
+                    raise fail("state_conflict")
+                now = service.clock()
+                db.execute(
+                    "UPDATE agent_sessions SET study_id=?,last_active_at=? WHERE session_id=?",
+                    (study_id, now, session_id),
+                )
+                # Move the conversation index, never reparent historical reports,
+                # source notes or global memories referenced by its messages.
+                key = "session:" + session_id
+                db.execute(
+                    "UPDATE kb_sources SET study_id=?,updated_at=? WHERE source_key=?",
+                    (study_id, now, key),
+                )
+                db.execute(
+                    "UPDATE kb_nodes SET study_id=?,updated_at=? WHERE source_id=?",
+                    (study_id, now, key),
+                )
+                service.ledger.authorize(
+                    owner, epoch, write=True, auth_session_hash=session_hash, db=control
+                )
+                service.kb_store._bump(db)
+                return self.summary(owner, session_id)
+
     async def delete(self, owner, session_id, epoch, session_hash):
         service, tasks = self.runtime, []
         with service.control_store.transaction() as control:
