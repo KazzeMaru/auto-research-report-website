@@ -48,3 +48,29 @@ PYTHONPATH=server/src python -m research_workbench.feedback_cycle --config /abso
 ## 验证
 
 `server/tests/test_feedback_cycle.py` 覆盖周/双周边界、时区、漏跑、未到期/无材料、审核时间截断、未审核排除、50条有界分批、重启及手工冻结交叉、并发去重、来源失效、校验期间撤回和真实封存资料CLI重试。已有 `test_content_feedback.py` 同时回归人工API及撤销恢复。
+
+
+## 未审核反馈的周期AI预评估（本地候选）
+
+`feedback_ai_cycle.queue_due/run_due`补齐“无需先人工采纳即可由AI预判”的处理路径。
+复用同一个周/双周FeedbackSchedule与质量库，schema4→5新增仅含版本引用的任务队列。
+到期采集当前pending/needs_evidence反馈，正负评价均支持；反馈更新时间及最近审核时间须严格早于cutoff。
+已accepted/declined的不重新预评估；已采纳生成改进材料继续走现有freeze_cycle_batch。
+默认每轮最多入队50条、处理3项，可分别配置1—100和1—20；积压跨轮续接，不按offset跳过。
+同一审核人、计划与反馈修订/审核版本唯一，不因每次轮询重复入队。
+
+执行器要求调用者提供稳定审核人身份与每次可重新核验的authorize，不能把定时器当管理员。
+BEGIN IMMEDIATE争用执行租约；租约过期只允许恢复处理，不允许绕过SiteBudget重复发送未知请求。
+已保存建议后崩溃可恢复且不再付费；模型请求前崩溃可重领；未知费用/结果进入blocked，保留账本。
+缺密钥或全站预算不足保留queued并停止本轮；恢复配置后可继续。其他失败不无限重试，也不饿死后续反馈。
+反馈编辑/撤回/审核/分类变化把旧任务标为invalidated，删除则级联清理；独立撤销日志重放同样有效。
+旧租约持有者不能覆盖新租约或失效状态。回执只输出任务ID/状态/错误码，不包含私密说明或供应商原始错误。
+
+状态queued/running/evaluated/blocked/invalidated仅描述AI建议处理；evaluated不是独立候选评测通过，
+不是人工采纳、批准或发布。预评估结果沿用AI.md的suggested与原文核验、恢复接口。
+当前为可由调度宿主调用的单次执行器，尚未安装服务内真实业务调度、审核UI或人工解阻入口；
+没有在8791实际业务库启用，无自动发布。完整链路仍需生成候选、独立评测与批准发布/回滚。
+部署前备份质量库；回退旧源码须配套兼容数据库并保留独立撤销日志。
+
+test_feedback_ai_cycle.py覆盖未审核/边界入队、有界续接、并发单调用、已保存后崩溃恢复、发送前重领、
+未知交付账本保护、配置及额度恢复、来源撤销与旧备份重放、删除与执行者隔离。

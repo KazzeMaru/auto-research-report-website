@@ -537,11 +537,18 @@ def test_v3_upgrade_preserves_feedback_and_enables_results(feedback_env):
             db.execute(f"DROP TRIGGER ai_results_{table}_{event}")
         db.execute("DROP TABLE feedback_ai_result_refs")
         db.execute("DROP TABLE feedback_ai_results")
+        for table, event in (
+            ("feedback", "UPDATE"),
+            ("decisions", "INSERT"),
+            ("feedback_routes", "DELETE"),
+        ):
+            db.execute(f"DROP TRIGGER ai_jobs_{table}_{event}")
+        db.execute("DROP TABLE feedback_ai_jobs")
         db.execute("PRAGMA user_version=3")
     migrated = FeedbackStore(store.path.parent.parent)
     assert migrated.receipt("owner", "seed")["id"] == fid
     with migrated.transaction() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
     assert save_advice((migrated, resolver, fid, budget))["status"] == "suggested"
 
 
