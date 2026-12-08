@@ -11,11 +11,11 @@ from research_workbench import feedback_improvements as improvements
 from research_workbench.feedback_store import FeedbackError
 
 
-def body():
+def body(task_id="reader:section-a"):
     return dict(
         guidance="每个结论明确标注证据。",
         hypothesis="减少无依据概括",
-        taskId="daily-summary:bound",
+        taskId=task_id,
         baselineVersion="a" * 40,
     )
 
@@ -42,6 +42,34 @@ def test_draft_edit_approval_export_and_conflicts(saved_job):
     with pytest.raises(FeedbackError, match="feedback_conflict"):
         improvements.change(ai, "reviewer", job["id"], 1, body(), call)
     assert improvements.change(ai, "reviewer", job["id"], 2, body(), call)["status"] == "draft"
+
+
+@pytest.mark.parametrize("task", ["daily-summary:bound", "daily-summary:bound:reselect"])
+def test_individual_summary_drafts_and_legacy_approvals_require_explicit_pair(saved_job, task):
+    ai, _, job, _ = saved_job
+    actor, job_id = "reviewer", job["id"]
+
+    def authorize():
+        pass
+
+    draft = improvements.change(ai, actor, job_id, 0, body(task), authorize)
+    with pytest.raises(FeedbackError, match="summary_scope_required"):
+        improvements.change(ai, actor, job_id, draft["version"], None, authorize, approve=True)
+    # Preserve older records and prevent exporting an approval with ambiguous scope.
+    with ai.store.transaction(write=True) as db:
+        db.execute("UPDATE feedback_improvements SET status='approved' WHERE job=?", (job_id,))
+    with pytest.raises(FeedbackError, match="summary_scope_required"):
+        improvements.export(ai, actor, job_id, authorize)
+
+    paired = improvements.change(
+        ai, actor, job_id, draft["version"], body("daily-summary:bound-pair"), authorize
+    )
+    assert paired["status"] == "draft"
+    improvements.change(ai, actor, job_id, paired["version"], None, authorize, approve=True)
+    assert (
+        "daily-summary:bound-pair"
+        in improvements.export(ai, actor, job_id, authorize)["artifact"]["content"]
+    )
 
 
 def test_source_change_cascades_draft_and_rejects_foreign_reviewer(saved_job):

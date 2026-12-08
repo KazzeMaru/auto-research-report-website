@@ -241,8 +241,13 @@ def test_http_job_list_results_and_reconcile_use_auth_csrf_and_ownership(
     assert api.request("PUT", draft_url, owner=harness.OTHER, json=draft_body).status_code == 404
     assert api.request("PUT", draft_url, json=draft_body).json()["status"] == "draft"
     assert api.request("GET", draft_url + "/export").status_code == 409
+    single = api.request("POST", draft_url + "/approve", json={"expectedVersion": 1})
+    assert single.status_code == 422
+    assert single.json()["detail"]["code"] == "summary_scope_required"
+    paired = dict(draft_body, expectedVersion=1, taskId="daily-summary:bound-pair")
+    assert api.request("PUT", draft_url, json=paired).json()["status"] == "draft"
     assert (
-        api.request("POST", draft_url + "/approve", json={"expectedVersion": 1}).json()["status"]
+        api.request("POST", draft_url + "/approve", json={"expectedVersion": 2}).json()["status"]
         == "approved"
     )
     assert api.request("GET", draft_url + "/export").json()["status"] == "approved_not_published"

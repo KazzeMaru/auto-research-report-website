@@ -1,11 +1,26 @@
 """Recover source cards from existing durable events, never from answer prose."""
 
 import json
+from collections import defaultdict
 
 from .sse import AgentRuntimeError, TurnRuntimeState
 
 
-def restore_links(service, owner, session, message, *, records=None):
+def index_cold_history_links(records):
+    citations = defaultdict(list)
+    runtime_metadata = {}
+    for record in records:
+        row = record["row"]
+        if record["table"] == "agent_turn_events" and row["event_type"] == "citation.attached":
+            citations[row["turn_id"]].append(row)
+        elif (
+            record["table"] == "agent_tool_calls" and row["call_id"] == row["turn_id"] + ":runtime"
+        ):
+            runtime_metadata[row["turn_id"]] = row["output_json"]
+    return citations, runtime_metadata
+
+
+def restore_links(service, owner, session, message, *, cold_index=None):
     from .engine import SkillContext, public_url
 
     result = {"citations": [], "references": []}
@@ -15,7 +30,7 @@ def restore_links(service, owner, session, message, *, records=None):
     state = TurnRuntimeState(turn_id, owner, session_id, 0)
     context = SkillContext(service.skills, state)
     with service.kb_store.connection(owner) as db:
-        if records is None:
+        if cold_index is None:
             events = [
                 dict(row)
                 for row in db.execute(
@@ -25,22 +40,9 @@ def restore_links(service, owner, session, message, *, records=None):
             ]
             meta = service.journal.metadata(db, turn_id)
         else:
-            events = [
-                r["row"]
-                for r in records
-                if r["table"] == "agent_turn_events"
-                and r["row"]["turn_id"] == turn_id
-                and r["row"]["event_type"] == "citation.attached"
-            ]
-            meta = next(
-                (
-                    json.loads(r["row"]["output_json"] or "{}")
-                    for r in records
-                    if r["table"] == "agent_tool_calls"
-                    and r["row"]["call_id"] == turn_id + ":runtime"
-                ),
-                {},
-            )
+            citations, runtime_metadata = cold_index
+            events = citations.get(turn_id, ())
+            meta = json.loads(runtime_metadata.get(turn_id) or "{}")
         if message["role"] == "user":
             for chip in meta.get("request", {}).get("references", []):
                 try:
@@ -55,7 +57,7 @@ def restore_links(service, owner, session, message, *, records=None):
                     payload = json.loads(event["payload_json"])
                     if not payload or payload.get("messageId") != message["message_id"]:
                         continue
-                    if records is None:
+                    if cold_index is None:
                         service.journal.event_provenance(db, turn_id, event)
                     else:
                         service.journal.verify_sources(

@@ -50,7 +50,8 @@ def release(tmp_path):
         json.dumps({"base_commit": head, "files_sha256": files})
     )
     content = (
-        json.dumps({"taskId": "daily-summary:bound", "guidance": "Cite verified sources."}) + "\n"
+        json.dumps({"taskId": "daily-summary:bound-pair", "guidance": "Cite verified sources."})
+        + "\n"
     )
     digest = hashlib.sha256(content.encode()).hexdigest()
     ref = {"artifact_id": digest, "path": "guidance/" + digest + ".json", "sha256": digest}
@@ -64,6 +65,18 @@ def release(tmp_path):
     return checkout, release, packet, seed
 
 
+def select_task(packet, task_id):
+    guidance = dict(json.loads(packet["artifact"]["content"]), taskId=task_id)
+    content = json.dumps(guidance) + "\n"
+    digest = hashlib.sha256(content.encode()).hexdigest()
+    ref = {"artifact_id": digest, "path": "guidance/" + digest + ".json", "sha256": digest}
+    return dict(
+        packet,
+        candidate=dict(packet["candidate"], change_artifact=ref),
+        artifact=dict(ref, content=content),
+    )
+
+
 def test_preserves_released_paths_and_guidance(release):
     checkout, _, packet, seed = release
     result = adapter.prepare(packet, checkout, seed)
@@ -71,6 +84,31 @@ def test_preserves_released_paths_and_guidance(release):
     assert result["entrypoint"] == seed["entrypoint"]
     assert result["generator_src"] == seed["generator_src"]
     assert "summary_context" not in seed
+
+
+@pytest.mark.parametrize("task", ["daily-summary:bound", "daily-summary:bound:reselect"])
+def test_individual_summary_approval_cannot_expand_to_both_tasks(release, task):
+    checkout, _, packet, seed = release
+    with pytest.raises(ValueError, match="approval for both tasks"):
+        adapter.prepare(select_task(packet, task), checkout, seed)
+
+
+def test_summary_pair_cannot_add_guidance_to_a_reused_overview(release):
+    checkout, _, packet, seed = release
+    with pytest.raises(ValueError, match="overview checkpoint"):
+        adapter.prepare(packet, checkout, dict(seed, overview_checkpoint={}))
+
+
+def test_ordinary_guidance_keeps_its_exact_task_and_existing_summary(release):
+    checkout, _, packet, seed = release
+    task = "reader:section-a"
+    result = adapter.prepare(
+        select_task(packet, task),
+        checkout,
+        dict(seed, summary_context="Previously approved summary guidance"),
+    )
+    assert result["request_guidance"] == {task: "Cite verified sources."}
+    assert result["summary_context"] == "Previously approved summary guidance"
 
 
 @pytest.mark.parametrize("failure", ["checksum", "baseline", "layout", "dirty", "duplicate"])

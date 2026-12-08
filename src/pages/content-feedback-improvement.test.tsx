@@ -5,7 +5,7 @@ import ContentFeedbackImprovement from "./ContentFeedbackImprovement";
 import { WorkbenchApi } from "./workbench-api";
 
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
-const base={job:"38cc8f17-66cc-4aa2-b201-52ea73219ea3",version:0,status:"not_created",guidance:"补充来源",hypothesis:"减少无依据结论",taskId:"daily-summary:bound",baselineVersion:"a".repeat(40)};
+const base={job:"38cc8f17-66cc-4aa2-b201-52ea73219ea3",version:0,status:"not_created",guidance:"补充来源",hypothesis:"减少无依据结论",taskId:"daily-summary:bound-pair",baselineVersion:"a".repeat(40)};
 it("requires a saved version for approval and disables export after local edits",async()=>{
  const api=new WorkbenchApi();
  const call=vi.spyOn(api,"feedback").mockImplementation(async(path,method)=>method==="PUT"?{...base,version:1,status:"draft"}:method==="POST"?{...base,version:2,status:"approved"}:base);

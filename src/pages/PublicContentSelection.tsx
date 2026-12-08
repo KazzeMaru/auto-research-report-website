@@ -56,6 +56,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     selection: PublicSelection | null; message: string;
   } | null>(null);
   const generation = useRef(0);
+  const copyAttempt = useRef(0);
   const callbacks = useRef({ onSelectionChange });
   callbacks.current = { onSelectionChange };
   const workbenchEnabled = import.meta.env.VITE_WORKBENCH_MODE === "enabled";
@@ -182,13 +183,15 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   }, [panelId, active?.target.dailyReportId, active?.target.anchor]);
 
   async function copy(target: PublicTarget) {
-    const token = generation.current;
+    const token = generation.current, attempt = ++copyAttempt.current;
     try {
       const url = new URL(window.location.href);
       url.hash = publicSelectionPath(target); url.search = "";
       await navigator.clipboard.writeText(url.href);
-      if (token === generation.current) setMessage("选文链接已复制");
-    } catch { if (token === generation.current) setMessage("复制失败，请允许剪贴板访问后重试"); }
+      if (token === generation.current && attempt === copyAttempt.current) setMessage("选文链接已复制");
+    } catch {
+      if (token === generation.current && attempt === copyAttempt.current) setMessage("复制失败，请允许剪贴板访问后重试");
+    }
   }
   const login = workbenchLoginEntry(import.meta.env.VITE_WORKBENCH_ORIGIN);
   const mirrorHref = login ? `${new URL(login).origin}/#/${source.kind === "page" ? "feedback-source" : source.kind === "daily" ? "reports" : "topics"}/${source.id}?version=${source.version}${source.surface === "analysis" ? "&view=analysis-source" : source.kind === "topic" ? "&view=report" : ""}` : undefined;

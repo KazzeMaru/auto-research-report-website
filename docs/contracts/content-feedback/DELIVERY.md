@@ -38,6 +38,8 @@ python scripts/prepare_feedback_guidance.py \
 
 使用之前必须准备真实生成器环境、原 seed 和权限。Cookie 不放进仓库。网站连接大模型不代表日报生成引擎已经配置。生成、发布和回滚的运行环境未接通时，不能把候选导出冒充自动优化闭环已完成。本轮不绕过生成库现有 PromotionInput 的独立评测要求、不伪造评测回执。
 
+摘要的 `summary_context` 同时用于 `daily-summary:bound` 和 `daily-summary:bound:reselect`。审核人须填写 `daily-summary:bound-pair` 以明确批准两个阶段。以其中一个阶段为目标的旧批准须重新核对范围后编辑和批准，才能导出。含 `overview_checkpoint` 的 seed 会复用已有摘要，准备阶段会拒绝加入新的摘要指导。其他任务继续按原任务 ID 写入 `request_guidance`。
+
 周/双周业务调度已有独立配置，和已取消的 Codex 开发定时任务不同；生产部署保持显式配置和人工批准边界。
 
 

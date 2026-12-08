@@ -24,7 +24,7 @@ from time import time
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
-from ..agent_storage.cold_retention import load_cold_session
+from ..agent_storage.cold_retention import iter_cold_session, load_cold_session
 from ..agent_storage.user_kb_store import _summary_chars, build_safe_fts_query
 from ..feedback_lookup import (
     feedback_snapshot,
@@ -59,7 +59,7 @@ from .answer_llm import deterministic_answer
 from .auto_retrieval import LABELS as AUTO_LABELS
 from .auto_retrieval import merge_search_results, model_queries, plan_retrieval, search_variants
 from .conversation_history import message_sources
-from .history_links import restore_links
+from .history_links import index_cold_history_links, restore_links
 from .ledger import AgentLedgerManager, integer
 from .reference_contract import ReferenceResolver, clean_string
 from .session_service import SessionService, closing_cold_records, session_payload
@@ -3056,19 +3056,27 @@ class AgentRuntimeService:
                 session = dict(session, title=summarize_title(first[0]))
         cold_links = {}
         if session["archived_at"] is not None:
-            with closing_cold_records(
-                load_cold_session(self.kb_store, owner, session_id, now=self.clock())
-            ) as records:
-                messages = [
-                    record["row"] for record in records if record["table"] == "agent_messages"
-                ]
-                message_count = len(messages)
-                cold_links = {
-                    message["message_id"]: restore_links(
-                        self, owner, session, message, records=records
-                    )
-                    for message in messages
-                }
+            if include_messages:
+                with closing_cold_records(
+                    load_cold_session(self.kb_store, owner, session_id, now=self.clock())
+                ) as records:
+                    messages = [
+                        record["row"] for record in records if record["table"] == "agent_messages"
+                    ]
+                    message_count = len(messages)
+                    cold_index = index_cold_history_links(records)
+                    cold_links = {
+                        message["message_id"]: restore_links(
+                            self, owner, session, message, cold_index=cold_index
+                        )
+                        for message in messages
+                    }
+                    del cold_index
+            else:
+                with iter_cold_session(
+                    self.kb_store, owner, session_id, now=self.clock()
+                ) as records:
+                    message_count = sum(record["table"] == "agent_messages" for record in records)
         else:
             with self.kb_store.connection(owner) as db:
                 if include_messages:
@@ -3133,7 +3141,7 @@ class AgentRuntimeService:
         """Last source gate after HTTP authentication, including historical cards."""
         session = self.live_session(owner, result["sessionId"])
 
-        def check(records=None):
+        def check(cold_index=None):
             with self.kb_store.connection(owner) as db:
                 for item in result["messages"]:
                     if item.get("sourceRedacted"):
@@ -3147,7 +3155,7 @@ class AgentRuntimeService:
                     )
                     try:
                         message_sources(self, owner, result["sessionId"], db, message)
-                        if records is None:
+                        if cold_index is None:
                             current = db.execute(
                                 "SELECT body,source_refs_json FROM agent_messages WHERE message_id=? AND session_id=?",
                                 (item["messageId"], result["sessionId"]),
@@ -3158,7 +3166,9 @@ class AgentRuntimeService:
                                 or json.loads(current[1]) != item["sourceRefs"]
                             ):
                                 raise fail("stream_resume_unavailable")
-                        item.update(restore_links(self, owner, session, message, records=records))
+                        item.update(
+                            restore_links(self, owner, session, message, cold_index=cold_index)
+                        )
                     except AgentRuntimeError:
                         item.update(
                             body="", sourceRefs=[], citations=[], references=[], sourceRedacted=True
@@ -3170,5 +3180,5 @@ class AgentRuntimeService:
             with closing_cold_records(
                 load_cold_session(self.kb_store, owner, result["sessionId"], now=self.clock())
             ) as records:
-                check(records)
+                check(index_cold_history_links(records))
         self.live_session(owner, result["sessionId"])

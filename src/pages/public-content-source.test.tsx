@@ -185,6 +185,38 @@ it("keeps compact selections reachable, preserves them on collapse, and clears t
   expect(changed.mock.lastCall![0]).toBeNull();
 });
 
+it.each([true, false])("keeps the last clipboard result when a previous attempt finishes late (%s)", async latestSucceeds => {
+  vi.stubEnv("VITE_WORKBENCH_MODE", "enabled");
+  let completeFirst!: () => void;
+  const first = new Promise<void>((resolve, reject) => {
+    completeFirst = latestSucceeds ? () => reject(new Error("delayed clipboard failure")) : () => resolve();
+  });
+  const writeText = vi.fn().mockReturnValueOnce(first).mockImplementationOnce(async () => {
+    if (!latestSucceeds) throw new Error("latest clipboard failure");
+  });
+  const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    const { container } = render(<MemoryRouter>
+      <PublicContentSelection source={sources.topic} blocks={blocks.topic}>
+        <p data-report-pointer="/abstract">摘要😀</p>
+      </PublicContentSelection>
+    </MemoryRouter>);
+    const text = container.querySelector("p[data-report-pointer]")!.firstChild!;
+    select(text, 0, text, 2); fireEvent.pointerUp(text.parentElement!);
+    fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
+    const copy = screen.getByRole("button", { name: "复制选文链接" });
+    fireEvent.click(copy); fireEvent.click(copy);
+    const expected = latestSucceeds ? "选文链接已复制" : "复制失败，请允许剪贴板访问后重试";
+    await screen.findByText(expected);
+    await act(async () => completeFirst());
+    expect(screen.getByText(expected)).toBeTruthy();
+  } finally {
+    if (original) Object.defineProperty(navigator, "clipboard", original);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
 it("keeps feedback independent of the toolbar and pinned to its original selection", async () => {
   vi.stubEnv("VITE_WORKBENCH_MODE", "enabled");
   vi.spyOn(sessionModule, "useWorkbenchSession").mockReturnValue({

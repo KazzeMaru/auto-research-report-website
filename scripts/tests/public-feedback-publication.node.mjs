@@ -118,8 +118,8 @@ test("new topic, edited quote, stale build, and immutable previous feedback link
       const tools = page.getByRole("complementary", { name: "原文选取" });
       assert.equal(await paragraph.boundingBox().then(box => box.width), before.width);
       assert.equal(await tools.locator("blockquote").textContent(), text);
-      await tools.getByRole("button", { name: "复制原文定位链接" }).click();
-      await tools.getByText("原文定位链接已复制").waitFor();
+      await tools.getByRole("button", { name: "复制选文链接" }).click();
+      await tools.getByText("选文链接已复制").waitFor();
       const link = await page.evaluate(() => navigator.clipboard.readText());
       assert.ok(link.includes(version));
       return link;

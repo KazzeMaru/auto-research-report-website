@@ -49,7 +49,8 @@ export default function ContentFeedbackImprovement({ api, job }: {api: Workbench
         <fieldset disabled={busy}>
           <label>改进目标<textarea required maxLength={4000} value={draft.hypothesis} onChange={e=>{setDraft({...draft,hypothesis:e.target.value});setDirty(true);}} /></label>
           <label>审核后的生成指导<textarea required maxLength={4000} rows={6} value={draft.guidance} onChange={e=>{setDraft({...draft,guidance:e.target.value});setDirty(true);}} /></label>
-          <label>生成任务 ID<input required maxLength={200} pattern="[A-Za-z0-9][A-Za-z0-9._:-]*" value={draft.taskId} onChange={e=>{setDraft({...draft,taskId:e.target.value});setDirty(true);}} /></label>
+          <label>生成任务 ID<input required maxLength={200} pattern="[A-Za-z0-9][A-Za-z0-9._:\-]*" value={draft.taskId} onChange={e=>{setDraft({...draft,taskId:e.target.value});setDirty(true);}} /></label>
+          <p className="wb-agent-meta">摘要生成和重新选材共用指导。批准这两个阶段时填写 <code>daily-summary:bound-pair</code>。</p>
           <label>生成库基线 commit<input required pattern="[a-f0-9]{40}" maxLength={40} value={draft.baselineVersion} onChange={e=>{setDraft({...draft,baselineVersion:e.target.value});setDirty(true);}} /></label>
           <button type="submit">保存待批准草案</button>
           <button type="button" disabled={dirty || draft.status!=="draft"} onClick={()=>void act("approve")}>批准此版草案</button>

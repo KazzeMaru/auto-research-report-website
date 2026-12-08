@@ -13,6 +13,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+SUMMARY_TASKS = frozenset({"daily-summary:bound", "daily-summary:bound:reselect"})
+SUMMARY_PAIR = "daily-summary:bound-pair"
+
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
@@ -88,11 +91,20 @@ def prepare(packet, checkout, seed):
     result = dict(seed)
     tasks = dict(result.get("request_guidance", {}))
     task = guidance["taskId"]
+    if task in SUMMARY_TASKS:
+        raise ValueError(f"Summary guidance requires approval for both tasks as {SUMMARY_PAIR}")
     if task in tasks or task in result.get("placement_guidance", {}):
         raise ValueError("Existing exact-task guidance must be reconciled manually")
-    if task in {"daily-summary:bound", "daily-summary:bound:reselect"}:
+    if task == SUMMARY_PAIR:
+        if "overview_checkpoint" in result:
+            raise ValueError("Summary guidance cannot be used with an existing overview checkpoint")
+        if SUMMARY_TASKS.intersection(tasks) or SUMMARY_TASKS.intersection(
+            result.get("placement_guidance", {})
+        ):
+            raise ValueError("Existing exact-task guidance must be reconciled manually")
         if result.get("summary_context"):
             raise ValueError("Existing summary guidance must be reconciled manually")
+        # The upstream summary_context applies to both summary tasks.
         result["summary_context"] = guidance["guidance"]
     else:
         tasks[task] = guidance["guidance"]

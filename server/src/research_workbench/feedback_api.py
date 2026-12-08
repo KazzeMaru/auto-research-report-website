@@ -84,6 +84,14 @@ def reject(status, code):
         )
     if code == "no_batch_material":
         return HTTPException(status, {"code": code, "message": "暂无已审核且尚未冻结的正文材料。"})
+    if code == "summary_scope_required":
+        return HTTPException(
+            status,
+            {
+                "code": code,
+                "message": "生成器的摘要指导会同时应用于生成与重新选材。请使用 daily-summary:bound-pair 明确批准这两个阶段。",
+            },
+        )
     return HTTPException(status, {"code": code, "message": messages[status]})
 
 

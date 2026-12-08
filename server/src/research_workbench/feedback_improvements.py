@@ -9,6 +9,8 @@ from .feedback_ai_cycle import job_key
 from .feedback_ai_jobs import detail
 from .feedback_store import FeedbackError, encoded, timestamp
 
+SUMMARY_TASKS = frozenset({"daily-summary:bound", "daily-summary:bound:reselect"})
+
 
 def install(db):
     db.execute("""CREATE TABLE feedback_improvements (
@@ -100,6 +102,8 @@ def change(ai, actor, job, expected, body, authorize, *, approve=False):
                 model=advice["model"],
             )
         )
+        if approve and value["taskId"] in SUMMARY_TASKS:
+            raise FeedbackError(422, "summary_scope_required")
         db.execute(
             "INSERT INTO feedback_improvements VALUES(?,?,?,?,?,?,?) ON CONFLICT(identity) DO UPDATE SET version=excluded.version,status=excluded.status,body=excluded.body,updated=excluded.updated",
             (
@@ -119,6 +123,8 @@ def export(ai, actor, job, authorize):
     value = read(ai, actor, job, authorize)
     if value["status"] != "approved":
         raise FeedbackError(409, "approval_required")
+    if value["taskId"] in SUMMARY_TASKS:
+        raise FeedbackError(422, "summary_scope_required")
     text = encoded({"taskId": value["taskId"], "guidance": value["guidance"]}) + "\n"
     digest = hashlib.sha256(text.encode()).hexdigest()
     ref = dict(artifact_id="guidance-" + digest, path="guidance/" + digest + ".json", sha256=digest)
