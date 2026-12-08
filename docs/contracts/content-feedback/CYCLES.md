@@ -100,3 +100,14 @@ feedback_scheduler.FeedbackScheduler接入现有FastAPI lifespan与管理员work
 成功数、pending_count和quarantined_count（阻塞任务数）；失败和私密供应商错误只显示固定代码。
 即使后续空轮询成功，未处理的阻塞任务仍可见。数据库不可读时计数为null，不误报零。
 默认禁用，无本机实际计划/凭据改动；本地启用须先确定审核账号、首个周期与预算。
+
+
+### 私密启动配置
+
+生产式启动入口 `python -m research_workbench.runner --config <private.json>` 对配置键有白名单，
+不能只验证 `WorkbenchConfig.from_env`。周期的 ENABLED、REVIEWER_ID、FIRST_DUE、NAME、
+INTERVAL_DAYS、POLL_SECONDS、MAX_JOBS、COLLECT_LIMIT 八个字段均使用
+`WORKBENCH_FEEDBACK_CYCLE_` 前缀，并已接入该白名单。
+先执行同一入口的 `--check` 验证日期、白名单审核人及数值边界；检查模式不建数据库或启动监听。
+只有私密配置显式启用才生效，环境中遗留的调度设置不会被 runner 继承。
+不支持自动发布配置键，缺省依然关闭；本次修复没有替用户开启业务调度。
