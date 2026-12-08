@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import feedback_ai_jobs
 from .agent_runtime.answer_llm import AnswerLLMError
 from .auth.service import require_member
 from .feedback_batches import BatchSourceError
@@ -42,6 +43,10 @@ class Revision(StrictInput):
 
 class Edit(Evaluation, Revision):
     pass
+
+
+class ReconcileJob(StrictInput):
+    expectedState: Literal["blocked", "running"]
 
 
 class Decision(Revision):
@@ -239,6 +244,56 @@ def build_feedback_router(store, resolver, reviewer_ids, *, ai=None):
                 503,
                 {"code": exc.code, "message": "未获得可核验的模型建议；没有自动采纳或修改内容。"},
             ) from None
+
+    def current_reviewer(request, expected):
+        member = reviewer(require_member(request))
+        if member.user_id != expected:
+            raise reject(403, "reviewer_required")
+
+    @router.get("/review/ai-jobs")
+    def ai_jobs(
+        request: Request,
+        state: Literal["queued", "running", "evaluated", "blocked", "invalidated"] | None = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        offset: Annotated[int, Query(ge=0, le=1000000)] = 0,
+        member=Depends(reviewer),
+    ):
+        result = guarded(
+            feedback_ai_jobs.browse, store, member.user_id, state=state, limit=limit, offset=offset
+        )
+        current_reviewer(request, member.user_id)
+        return result
+
+    @router.get("/review/ai-jobs/{job}")
+    def ai_job(job: UUID, request: Request, member=Depends(reviewer)):
+        result = guarded(feedback_ai_jobs.detail, store, member.user_id, str(job))
+        current_reviewer(request, member.user_id)
+        return result
+
+    @router.get("/review/ai-jobs/{job}/evaluation")
+    def ai_job_evaluation(job: UUID, request: Request, member=Depends(reviewer)):
+        if ai is None:
+            raise reject(404, "evaluation_not_found")
+        return guarded(
+            feedback_ai_jobs.evaluation,
+            ai,
+            member.user_id,
+            str(job),
+            lambda: current_reviewer(request, member.user_id),
+        )
+
+    @router.post("/review/ai-jobs/{job}/reconcile")
+    def reconcile_ai_job(job: UUID, body: ReconcileJob, request: Request, member=Depends(reviewer)):
+        if ai is None:
+            raise reject(404, "evaluation_not_found")
+        return guarded(
+            feedback_ai_jobs.reconcile,
+            ai,
+            member.user_id,
+            str(job),
+            body.expectedState,
+            lambda: current_reviewer(request, member.user_id),
+        )
 
     @router.get("/review/ai-evaluation")
     def saved_evaluation(

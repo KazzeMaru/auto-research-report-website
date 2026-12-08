@@ -70,3 +70,29 @@ proposedChange、validationPlan。`requiresHumanApproval=true` 恒成立。
 执行结束与费用结算分开：只有私人会话的已完成/失败/取消终态，或持久化删除证明，才写入控制库既有运行元数据的 agent_execution_finished 标记。并发名额不再计算这些已结束执行；原turn/call及财务预留保持不变，不能重新启动该执行。这样未知费用不会被清零，也不会无限占用唯一执行名额。
 
 GLM的反馈结构化请求使用 reasoning_effort=low；其默认推理在实际测试中耗尽4096输出token仍未产生正文。不能通过关闭校验接受空建议，也不把推理token当作最终答案。参考 https://github.com/anomalyco/opencode/blob/dev/packages/ai/README.md 的Z.AI兼容说明。
+
+
+## 周期任务查询与已保存结果恢复
+
+复用既有审核权限及质量库，不创建新的任务数据库。以下接口仅返回当前审核人委派的任务；
+其他审核人的任务不因拥有审核角色而可见。列表只含任务 ID、计划、截止时间、反馈 ID、
+固定修订及审核版本、状态和脱敏错误码，不返回用户身份、内部备注或租约令牌。
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /api/feedback/v1/review/ai-jobs?state=blocked&limit=20&offset=0` | 分页查询，state 可省略；limit 为 1–100，offset 为 0–1000000 |
+| `GET /api/feedback/v1/review/ai-jobs/{uuid}` | 查询本人任务元数据 |
+| `GET /api/feedback/v1/review/ai-jobs/{uuid}/evaluation` | 重新核验权限、固定原文和修订后读取已有模型建议 |
+| `POST /api/feedback/v1/review/ai-jobs/{uuid}/reconcile` | 请求体 `{"expectedState":"blocked"}` 或 `{"expectedState":"running"}`；仅修复已有有效结果对应的任务状态 |
+
+状态含义：queued 待处理；running 处理中；evaluated 建议已保存；blocked 需处理；
+invalidated 材料或审核版本已失效。evaluated 不表示独立评测通过、人工采纳或已发布。
+模型未配置时仍可读取有效回执。读取或恢复均不调用模型，不使用新的请求 key。
+
+恢复操作需要正常登录及 CSRF。只有 blocked 或租约已过期的 running 可转 evaluated；
+仍在运行或期望状态不匹配返回 409，已完成的有效任务可幂等恢复。
+无持久回执返回 404，失效材料拒绝读取/恢复，未知费用及原调用账本保持不变，
+禁止将该接口作为“重试模型”入口。写事务内再次核对任务及回执，防止并发撤回后复活。
+GET 单纯读取即使发现有效回执也不会更改任务状态；人工审核继续使用既有审核接口。
+
+此接口仍为本地候选，审核界面接入及生成候选/独立评测/批准发布链路待完成。
