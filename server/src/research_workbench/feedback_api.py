@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import feedback_ai_jobs
+from . import feedback_ai_jobs, feedback_handoff
 from .agent_runtime.answer_llm import AnswerLLMError
 from .auth.service import require_member
 from .feedback_batches import BatchSourceError
@@ -249,6 +249,22 @@ def build_feedback_router(store, resolver, reviewer_ids, *, ai=None):
         member = reviewer(require_member(request))
         if member.user_id != expected:
             raise reject(403, "reviewer_required")
+
+    @router.get("/review/batches/{batch}/handoff")
+    def batch_handoff(
+        batch: UUID,
+        request: Request,
+        baselineVersion: Annotated[str, Query(pattern="^[a-f0-9]{40}$")],
+        member=Depends(reviewer),
+    ):
+        return guarded(
+            feedback_handoff.build,
+            store,
+            resolver,
+            str(batch),
+            baselineVersion,
+            lambda: current_reviewer(request, member.user_id),
+        )
 
     @router.get("/review/ai-jobs")
     def ai_jobs(
