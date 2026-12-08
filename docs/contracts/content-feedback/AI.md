@@ -60,3 +60,5 @@ proposedChange、validationPlan。`requiresHumanApproval=true` 恒成立。
 回答保留首片段即时展示，随后按128字符或0.5秒合并小片段；每次实际输出前重新核验来源。计时不包含下游事件持久化耗时，减少挂载文件系统逐token刷盘导致的超时。最终用量仍按供应商权威回执结算。
 
 执行结束与费用结算分开：只有私人会话的已完成/失败/取消终态，或持久化删除证明，才写入控制库既有运行元数据的 agent_execution_finished 标记。并发名额不再计算这些已结束执行；原turn/call及财务预留保持不变，不能重新启动该执行。这样未知费用不会被清零，也不会无限占用唯一执行名额。
+
+GLM的反馈结构化请求使用 reasoning_effort=low；其默认推理在实际测试中耗尽4096输出token仍未产生正文。不能通过关闭校验接受空建议，也不把推理token当作最终答案。参考 https://github.com/anomalyco/opencode/blob/dev/packages/ai/README.md 的Z.AI兼容说明。

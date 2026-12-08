@@ -275,6 +275,9 @@ class OpenAICompatibleAnswerLLMClient:
         )
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
+            if self.config.model == "glm-5.3":
+                # This model requires thinking; bounded extraction uses low effort.
+                payload["reasoning_effort"] = "low"
         if self.config.include_usage:
             payload["stream_options"] = {"include_usage": True}
         try:

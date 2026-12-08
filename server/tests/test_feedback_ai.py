@@ -250,6 +250,9 @@ def test_concurrent_requests_have_single_paid_admission(feedback_env):
 
     async def run():
         async def supplier(request):
+            payload = json.loads(request.content)
+            assert payload["response_format"] == {"type": "json_object"}
+            assert payload["reasoning_effort"] == "low"
             calls.append(request)
             await asyncio.sleep(0.02)
             return response(advice(fid))
