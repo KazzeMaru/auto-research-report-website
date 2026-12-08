@@ -59,6 +59,7 @@ from .answer_llm import deterministic_answer
 from .auto_retrieval import LABELS as AUTO_LABELS
 from .auto_retrieval import merge_search_results, model_queries, plan_retrieval, search_variants
 from .conversation_history import message_sources
+from .history_links import restore_links
 from .ledger import AgentLedgerManager, integer
 from .reference_contract import ReferenceResolver, clean_string
 from .session_service import SessionService, closing_cold_records, session_payload
@@ -3053,6 +3054,7 @@ class AgentRuntimeService:
                 ).fetchone()
             if first:
                 session = dict(session, title=summarize_title(first[0]))
+        cold_links = {}
         if session["archived_at"] is not None:
             with closing_cold_records(
                 load_cold_session(self.kb_store, owner, session_id, now=self.clock())
@@ -3061,6 +3063,12 @@ class AgentRuntimeService:
                     record["row"] for record in records if record["table"] == "agent_messages"
                 ]
                 message_count = len(messages)
+                cold_links = {
+                    message["message_id"]: restore_links(
+                        self, owner, session, message, records=records
+                    )
+                    for message in messages
+                }
         else:
             with self.kb_store.connection(owner) as db:
                 if include_messages:
@@ -3109,7 +3117,58 @@ class AgentRuntimeService:
                 sourceRefs=json.loads(message["source_refs_json"]),
                 createdAt=utc_iso(message["created_at"]),
                 sourceRedacted=bool(message.get("source_redacted", False)),
+                **(
+                    {"citations": [], "references": []}
+                    if message.get("source_redacted")
+                    else cold_links.get(message["message_id"], {})
+                    if session["archived_at"] is not None
+                    else restore_links(self, owner, session, message)
+                ),
             )
             for message in messages
         ]
         return dict(**session_payload(session, len(normalized)), messages=normalized)
+
+    def revalidate_history(self, owner, result):
+        """Last source gate after HTTP authentication, including historical cards."""
+        session = self.live_session(owner, result["sessionId"])
+
+        def check(records=None):
+            with self.kb_store.connection(owner) as db:
+                for item in result["messages"]:
+                    if item.get("sourceRedacted"):
+                        item.update(body="", sourceRefs=[], citations=[], references=[])
+                        continue
+                    message = dict(
+                        message_id=item["messageId"],
+                        turn_id=item["turnId"],
+                        role=item["role"],
+                        source_refs_json=json_line(item["sourceRefs"]),
+                    )
+                    try:
+                        message_sources(self, owner, result["sessionId"], db, message)
+                        if records is None:
+                            current = db.execute(
+                                "SELECT body,source_refs_json FROM agent_messages WHERE message_id=? AND session_id=?",
+                                (item["messageId"], result["sessionId"]),
+                            ).fetchone()
+                            if (
+                                current is None
+                                or current[0] != item["body"]
+                                or json.loads(current[1]) != item["sourceRefs"]
+                            ):
+                                raise fail("stream_resume_unavailable")
+                        item.update(restore_links(self, owner, session, message, records=records))
+                    except AgentRuntimeError:
+                        item.update(
+                            body="", sourceRefs=[], citations=[], references=[], sourceRedacted=True
+                        )
+
+        if session["archived_at"] is None:
+            check()
+        else:
+            with closing_cold_records(
+                load_cold_session(self.kb_store, owner, result["sessionId"], now=self.clock())
+            ) as records:
+                check(records)
+        self.live_session(owner, result["sessionId"])

@@ -661,7 +661,9 @@ class EventJournal:
                 **({"completionPending": False} if event_type == "turn.completed" else {}),
             )
             db.execute(
-                "DELETE FROM agent_turn_events WHERE turn_id=? AND (created_at<? OR seq<=?)",
+                # Citation cards are durable history, not just the short SSE replay
+                # window. Existing source erasure and archive handlers still scrub them.
+                "DELETE FROM agent_turn_events WHERE turn_id=? AND event_type!='citation.attached' AND (created_at<? OR seq<=?)",
                 (turn_id, now - REPLAY_SECONDS, seq - REPLAY_EVENTS),
             )
             return actual

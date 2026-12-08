@@ -1,0 +1,41 @@
+# 本地交付补齐说明
+
+本轮按负责人要求取消五分钟开发自动任务；独立质量评测不属于本轮交付范围。必要的构建、权限和功能回归仍执行。
+
+## 笔记数量限制
+
+每位用户最多 1000 条未删除笔记。限制位于现有个人库 `upsert_highlight_note` 写事务内，浏览器保存、HMAC 批量导入及拉取同步共用；更新、重复请求和删除不会额外占名额。超限返回 `note_limit_reached`，HTTP 409。批量导入逐项回执；拉取同步整页回滚并保留游标，释放名额后可重试。旧超额账号保留全部数据，可读、可编辑、可删除。
+
+Notes 列表新增可选 `quota: {used,limit,remaining}`，计数是全账号而非当前文章。笔记面板显示配额及满额提示。已存在的个人数据不迁移、不删减。
+
+## 小马 AI
+
+“完整工作台”使用统一合法路由，携带当前会话/项目参数。历史会话从已有 `citation.attached` 事件和运行请求元数据恢复来源卡片与选文引用；恢复时检查来源、权限、删除及撤回。来源卡片的保存期不再受短期 SSE 重连窗口影响，仍服从既有源删除和冷归档处理。
+
+## 反馈策略草案
+
+审核页的“周期 AI 预评估”中，打开有模型建议的任务，选择“编辑生成策略草案”。可修改目标与指导，填写生成任务 ID 和生成库 commit，然后保存、批准、导出。再次修改会回到待批准；版本冲突返回 409；其他审核人不可操作本人任务。反馈变化、撤回或原文失效后不能继续使用旧草案。
+
+- GET/PUT `/api/feedback/v1/review/ai-jobs/{job}/improvement`
+- POST `/api/feedback/v1/review/ai-jobs/{job}/improvement/approve`
+- GET `/api/feedback/v1/review/ai-jobs/{job}/improvement/export`
+
+质量库 schema 5 → 6 增加 `feedback_improvements`，外键绑定原 AI 回执并级联删除，不另建数据库。部署前备份质量库及配置；源码回退需要匹配的库备份，独立撤销日志必须保留最新版本。
+
+导出是与生成库 `ChangeCandidate` 兼容的 prompt 策略候选，包含内容哈希、来源与基线。`approved_not_published` 只表示审核批准，`evaluationStatus=not_run` 如实表示未评测，不能据此声称已生成新日报或已发布。
+
+## 生成库接入
+
+`scripts/prepare_feedback_guidance.py` 读取仓库外私密 Cookie 文件，向网站重新取得已批准材料，核对本地生成库真实 HEAD、干净状态及指导哈希，转换为生成库已有 `deploy/daily-report/assemble_current_guidance.py` 的 seed。保留既有客户端、缓存及预算机制；重复 task 指导拒绝静默覆盖。不会执行代码生成或发布。
+
+```sh
+python scripts/prepare_feedback_guidance.py \
+  --site http://127.0.0.1:8791 --job JOB_UUID \
+  --cookie-file /private/reviewer.cookie \
+  --generator-checkout /path/to/auto-research-report \
+  --seed /private/original-seed.json --output /private/approved-seed.json
+```
+
+使用之前必须准备真实生成器环境、原 seed 和权限。Cookie 不放进仓库。网站连接大模型不代表日报生成引擎已经配置。生成、发布和回滚的运行环境未接通时，不能把候选导出冒充自动优化闭环已完成。本轮不绕过生成库现有 PromotionInput 的独立评测要求、不伪造评测回执。
+
+周/双周业务调度已有独立配置，和已取消的 Codex 开发定时任务不同；生产部署保持显式配置和人工批准边界。

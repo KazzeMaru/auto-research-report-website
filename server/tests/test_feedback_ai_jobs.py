@@ -224,6 +224,27 @@ def test_http_job_list_results_and_reconcile_use_auth_csrf_and_ownership(
         actor=harness.OWNER,
         key=job_key(job),
     )
+    draft_url = "/api/feedback/v1/review/ai-jobs/" + job["id"] + "/improvement"
+    draft_body = dict(
+        expectedVersion=0,
+        guidance="Use citations",
+        hypothesis="Reduce unsupported claims",
+        taskId="daily-summary:bound",
+        baselineVersion="a" * 40,
+    )
+    assert api.request("GET", draft_url).json()["status"] == "not_created"
+    assert (
+        api.client.put(draft_url, headers=api.headers(csrf=False), json=draft_body).status_code
+        == 403
+    )
+    assert api.request("PUT", draft_url, owner=harness.OTHER, json=draft_body).status_code == 404
+    assert api.request("PUT", draft_url, json=draft_body).json()["status"] == "draft"
+    assert api.request("GET", draft_url + "/export").status_code == 409
+    assert (
+        api.request("POST", draft_url + "/approve", json={"expectedVersion": 1}).json()["status"]
+        == "approved"
+    )
+    assert api.request("GET", draft_url + "/export").json()["status"] == "approved_not_published"
     root = "/api/feedback/v1/review/ai-jobs"
     url = root + "/" + job["id"]
     assert api.request("GET", root).json()["total"] == 1

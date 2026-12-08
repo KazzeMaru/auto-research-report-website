@@ -66,6 +66,14 @@ class SourceArchivedError(ValueError):
     code = "source_archived"
 
 
+MAX_ACTIVE_NOTES = 1000
+
+
+class NoteLimitError(ValueError):
+    code = "note_limit_reached"
+    status_code = 409
+
+
 class VersionConflictError(ValueError):
     code = "version_conflict"
     status_code = 409
@@ -1947,6 +1955,12 @@ class UserKBStore:
                     return self._note_result(
                         db, idempotency_key, digest, "duplicate", note_id, version, now
                     )
+            # The owner-local writer transaction serializes create/import/sync.
+            # Existing notes and idempotent retries never consume another slot.
+            if not old and db.execute(
+                "SELECT count(*) FROM highlight_notes WHERE deleted_at IS NULL"
+            ).fetchone()[0] >= MAX_ACTIVE_NOTES:
+                raise NoteLimitError("Active note limit reached")
             note_id = note_id or str(uuid4())
             db.execute(
                 "INSERT INTO highlight_notes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL) ON CONFLICT(note_id) DO UPDATE SET highlight_text=excluded.highlight_text,note_markdown=excluded.note_markdown,version=excluded.version,source_archived=excluded.source_archived,content_digest=excluded.content_digest,updated_at=excluded.updated_at",

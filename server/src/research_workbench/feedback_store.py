@@ -92,7 +92,7 @@ class FeedbackStore:
             migrate = adopt_live_v1 and initialized.is_file() and version == 1
             if adopt_live_v1 and not migrate:
                 raise ValueError("v1 migration requires an initialized live v1 database")
-            if not fresh and version not in (2, 3, 4, 5) and not migrate:
+            if not fresh and version not in (2, 3, 4, 5, 6) and not migrate:
                 raise ValueError("feedback requires verified offline v1 migration or recovery")
             recovery.private_database(self.journal, create=fresh or migrate)
             recovery.attach(db, self.journal)
@@ -127,6 +127,11 @@ class FeedbackStore:
 
                     install(db)
                     db.execute("PRAGMA user_version=5")
+                if db.execute("PRAGMA user_version").fetchone()[0] == 5:
+                    from .feedback_improvements import install
+
+                    install(db)
+                    db.execute("PRAGMA user_version=6")
         initialized.touch(mode=0o600, exist_ok=True)
 
     @contextmanager
@@ -325,7 +330,9 @@ class FeedbackStore:
         if not rows:
             return None
         identities = [(r["id"], r["revision"], r["decision"]) for r in rows]
-        batch = str(uuid5(NAMESPACE_URL, "feedback-cycle:v1:" + encoded([schedule, before, identities])))
+        batch = str(
+            uuid5(NAMESPACE_URL, "feedback-cycle:v1:" + encoded([schedule, before, identities]))
+        )
         for row in rows:
             try:
                 batches.verify(json.loads(row["snapshot"]), resolver)

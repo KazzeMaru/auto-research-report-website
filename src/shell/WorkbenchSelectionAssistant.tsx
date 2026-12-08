@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, 
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { AgentSelectionProvider, type AgentSelectionDraft } from "../pages/AgentSelectionContext";
 import { useWorkbenchSession } from "../pages/WorkbenchSession";
+import { researchPath } from "../pages/workbench-navigation";
 import { WorkbenchApi } from "../pages/workbench-api";
 import type { StructuredReferenceChip } from "../pages/workbench-agent-contracts";
 import { ArrowUpRight, Quote, MoveDiagonal2, X } from "lucide-react";
@@ -93,7 +94,7 @@ export default function WorkbenchSelectionAssistant({ children, hidden = false }
             if (!delta || !bounds) return;
             event.preventDefault(); changeSize(bounds, delta);
           }} {...dragResize}><MoveDiagonal2 size={16} aria-hidden="true" /></button>
-        <header><strong>小马 · AI 检索</strong><button ref={quoteToggle} type="button" className="wb-selection-quote-toggle" aria-label="查看选文原文" title="查看选文原文" aria-controls="wb-assistant-selection-quote" aria-expanded={quoteExpanded} onClick={() => setQuoteExpanded(value => !value)}><Quote size={16} aria-hidden="true" /></button><Link className="wb-selection-assistant-workbench" to="/research?view=agent" onClick={close} aria-label="完整工作台"><span>完整工作台</span><ArrowUpRight size={15} aria-hidden="true" /></Link><button className="wb-selection-assistant-close" type="button" onClick={close} aria-label="关闭 AI 检索" title="关闭 AI 检索"><X size={18} aria-hidden="true" /></button></header>
+        <header><strong>小马 · AI 检索</strong><button ref={quoteToggle} type="button" className="wb-selection-quote-toggle" aria-label="查看选文原文" title="查看选文原文" aria-controls="wb-assistant-selection-quote" aria-expanded={quoteExpanded} onClick={() => setQuoteExpanded(value => !value)}><Quote size={16} aria-hidden="true" /></button><Link className="wb-selection-assistant-workbench" to={researchPath(search)} onClick={close} aria-label="完整工作台"><span>完整工作台</span><ArrowUpRight size={15} aria-hidden="true" /></Link><button className="wb-selection-assistant-close" type="button" onClick={close} aria-label="关闭 AI 检索" title="关闭 AI 检索"><X size={18} aria-hidden="true" /></button></header>
         {!state?.session ? <div className="wb-selection-assistant-notice"><p>登录后可检索本人资料。选文不会自动提交。</p><Link to="/login">登录工作台</Link></div>
           : <Suspense fallback={<p role="status">正在加载助手…</p>}><Workspace key={identity} api={api} session={state.session} available={available}
             floating initialSelection={panel?.draft} selectionPreviewContainer={quoteContainer} researchSearch={search}

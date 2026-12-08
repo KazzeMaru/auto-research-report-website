@@ -192,10 +192,11 @@ export interface PrivateNoteUpsertEvent extends PrivateNoteIdentity {
 export type PrivateNoteIndexState = "pending" | "indexed" | "deleted" | "not_indexed";
 export type PrivateNoteItem = (PrivateNoteUpsertEvent | (PrivateNoteIdentity & { operation: "delete"; deletedAt: string }))
   & { noteId: string; indexState: PrivateNoteIndexState };
-export interface PrivateNoteListPage { items: PrivateNoteItem[]; nextCursor: string | null; hasMore: boolean; }
+export interface NoteQuota { used: number; limit: number; remaining: number; }
+export interface PrivateNoteListPage { quota?: NoteQuota; items: PrivateNoteItem[]; nextCursor: string | null; hasMore: boolean; }
 export interface PrivateNoteWriteReceipt {
   requestId: string; externalNoteId: string; sourceApp: string; version: number;
-  status: "applied" | "deleted" | "duplicate" | "ignored_stale" | "version_conflict" | "source_deleted" | "report_archived";
+  status: "applied" | "deleted" | "duplicate" | "ignored_stale" | "version_conflict" | "source_deleted" | "report_archived" | "note_limit_reached";
   noteId: string | null; indexState: PrivateNoteIndexState; currentVersion?: number; errorCode?: string;
 }
 export type NotesPatScope = "notes:read" | "notes:write";
@@ -225,6 +226,7 @@ export interface NotesListParams { sourceApp?: string; projectId?: string; repor
 export interface MemoryListParams { status?: "proposed" | "committed" | "confirmed" | "retracted"; studyId?: string; projectId?: string; limit?: number; offset?: number; q?: string; kind?: "preference" | "research_finding"; }
 export interface AgentWriteOptions { idempotencyKey: string; signal?: AbortSignal; }
 export interface NotesClientLike {
+  getQuota?(signal?: AbortSignal): Promise<NoteQuota | undefined>;
   listItems(params?: NotesListParams, signal?: AbortSignal): Promise<PrivateNoteListPage>;
   getItem(externalNoteId: string, sourceApp: string, signal?: AbortSignal): Promise<PrivateNoteItem>;
   upsertItem(event: PrivateNoteUpsertEvent, options: AgentWriteOptions): Promise<PrivateNoteWriteReceipt>;

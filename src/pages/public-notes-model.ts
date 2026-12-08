@@ -171,6 +171,7 @@ export function explainNotesError(error: unknown): string {
     if (error.code === "idempotency_conflict") {
       return "上次保存的结果尚未确认，请刷新列表后重试。";
     }
+    if (error.code === "note_limit_reached") return "已达到每人 1000 条笔记上限，请删除不需要的笔记后再新增。已有笔记仍可编辑。";
     if (error.status === 409 || error.code === "version_conflict") {
       return "这条笔记已在别处更新，请重新加载最新版本后再保存。";
     }

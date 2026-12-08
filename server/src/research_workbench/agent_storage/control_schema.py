@@ -1172,6 +1172,7 @@ SAFE_RESULT_CODES = frozenset(
         "deleted",
         "duplicate",
         "ignored_stale",
+        "note_limit_reached",
         "version_conflict",
         "source_deleted",
         "source_archived",

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import ContentFeedbackImprovement from "./ContentFeedbackImprovement";
 import type { WorkbenchApi } from "./workbench-api";
 
 const states = { queued: "待处理", running: "处理中", evaluated: "建议已保存", blocked: "需处理", invalidated: "材料已失效" };
@@ -105,6 +106,7 @@ export default function ContentFeedbackAI({ api, inspect, refreshKey = 0 }: {
           <h4>改进建议</h4><p>{item.proposedChange || "暂无具体修改建议。"}</p>
           <h4>验证计划</h4><p>{item.validationPlan}</p>
         </article>)}
+          <ContentFeedbackImprovement key={job.id} api={api} job={job.id} />
           {["blocked", "running"].includes(job.state) && <><p>仅恢复已有有效回执对应的任务状态。仍在运行的任务不能恢复；不会重新请求模型。</p>
             <button type="button" disabled={busy} onClick={() => void reconcile()}>{busy ? "正在核对回执…" : "恢复已保存结果"}</button></>}
         </>}

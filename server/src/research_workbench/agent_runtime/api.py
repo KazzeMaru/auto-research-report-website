@@ -378,6 +378,7 @@ def build_agent_runtime_router(
             raise fail("invalid_request")
         result = service.session_detail(owner, session_id)
         authenticate(request, member)
+        service.revalidate_history(owner, result)
         return result
 
     @router.post("/sessions/{session_id}/turns", status_code=201)

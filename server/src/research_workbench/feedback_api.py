@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import feedback_ai_jobs, feedback_handoff
+from . import feedback_ai_jobs, feedback_handoff, feedback_improvements
 from .agent_runtime.answer_llm import AnswerLLMError
 from .auth.service import require_member
 from .feedback_batches import BatchSourceError
@@ -47,6 +47,17 @@ class Edit(Evaluation, Revision):
 
 class ReconcileJob(StrictInput):
     expectedState: Literal["blocked", "running"]
+
+
+class ImprovementVersion(StrictInput):
+    expectedVersion: int = Field(ge=0)
+
+
+class ImprovementDraft(ImprovementVersion):
+    guidance: str = Field(min_length=1, max_length=4000)
+    hypothesis: str = Field(min_length=1, max_length=4000)
+    taskId: str = Field(min_length=1, max_length=200)
+    baselineVersion: str = Field(pattern="^[a-f0-9]{40}$")
 
 
 class Decision(Revision):
@@ -285,6 +296,56 @@ def build_feedback_router(store, resolver, reviewer_ids, *, ai=None):
         result = guarded(feedback_ai_jobs.detail, store, member.user_id, str(job))
         current_reviewer(request, member.user_id)
         return result
+
+    def improvement_call(request, member, operation, job, *args, **kwargs):
+        if ai is None:
+            raise HTTPException(
+                503, {"code": "model_not_configured", "message": "反馈模型服务尚未配置。"}
+            )
+        return guarded(
+            operation,
+            ai,
+            member.user_id,
+            str(job),
+            *args,
+            authorize=lambda: current_reviewer(request, member.user_id),
+            **kwargs,
+        )
+
+    @router.get("/review/ai-jobs/{job}/improvement")
+    def read_improvement(job: UUID, request: Request, member=Depends(reviewer)):
+        return improvement_call(request, member, feedback_improvements.read, job)
+
+    @router.put("/review/ai-jobs/{job}/improvement")
+    def save_improvement(
+        job: UUID, body: ImprovementDraft, request: Request, member=Depends(reviewer)
+    ):
+        return improvement_call(
+            request,
+            member,
+            feedback_improvements.change,
+            job,
+            body.expectedVersion,
+            body.model_dump(exclude={"expectedVersion"}),
+        )
+
+    @router.post("/review/ai-jobs/{job}/improvement/approve")
+    def approve_improvement(
+        job: UUID, body: ImprovementVersion, request: Request, member=Depends(reviewer)
+    ):
+        return improvement_call(
+            request,
+            member,
+            feedback_improvements.change,
+            job,
+            body.expectedVersion,
+            None,
+            approve=True,
+        )
+
+    @router.get("/review/ai-jobs/{job}/improvement/export")
+    def export_improvement(job: UUID, request: Request, member=Depends(reviewer)):
+        return improvement_call(request, member, feedback_improvements.export, job)
 
     @router.get("/review/ai-jobs/{job}/evaluation")
     def ai_job_evaluation(job: UUID, request: Request, member=Depends(reviewer)):

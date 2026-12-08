@@ -85,6 +85,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<PrivateNoteItem[]>([]);
   const [truncated, setTruncated] = useState(false);
+  const [quota, setQuota] = useState<import("./workbench-agent-contracts").NoteQuota>();
   const [loading, setLoading] = useState(false);
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -124,7 +125,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
 
   const fetchAll = useCallback(async (signal?: AbortSignal) => {
     const client = apiRef.current;
-    if (!client || !session) return { items: [] as PrivateNoteItem[], truncated: false };
+    if (!client || !session) return { items: [] as PrivateNoteItem[], quota: undefined, truncated: false };
     return loadPublicNotes(client, signal);
   }, [session?.member.user_id, session?.member.authz_version, Boolean(session)]);
 
@@ -139,7 +140,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
       const result = await fetchAll(controller.signal);
       if (!controller.signal.aborted) {
         setItems(result.items);
-        setTruncated(result.truncated);
+        setTruncated(result.truncated); setQuota(result.quota);
         setLoadedOnce(true);
       }
     } catch (caught) {
@@ -157,7 +158,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
     setFocusGroup(null);
     setError(null);
     setConflict(null);
-    setItems([]); setLoadedOnce(false); setTruncated(false); setBusy(false); setDeleting(null);
+    setItems([]); setQuota(undefined); setLoadedOnce(false); setTruncated(false); setBusy(false); setDeleting(null);
     listAbort.current?.abort();
   }, [identity, session?.member.user_id, session?.member.authz_version]);
 
@@ -262,7 +263,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
       const result = await fetchAll();
       if (token !== saveToken.current) return;
       setItems(result.items);
-      setTruncated(result.truncated);
+      setTruncated(result.truncated); setQuota(result.quota);
       const latest = result.items
         .map((item) => publicNoteView(item))
         .find((view): view is PublicNoteView => view?.externalNoteId === externalNoteId);
@@ -473,6 +474,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
           </div>
           <button ref={closeButton} type="button" className="public-notes-close" onClick={close} aria-label="关闭笔记面板">×</button>
         </header>
+        {session && quota && <p className="public-notes-empty" role="status">本人笔记 {quota.used} / {quota.limit} 条{quota.remaining === 0 ? " · 已达上限，可编辑或删除已有笔记，删除后可新增。" : ""}</p>}
         {!session ? (
           <div className="public-notes-empty">
             <p>请先{login ? <a href={login}>登录工作台</a> : "在工作台登录"}后使用笔记。</p>
@@ -510,7 +512,7 @@ export default function PublicNotesDrawer({ source, selection, onSelectionHandle
                 {focusGroup ? "这段内容的笔记已全部删除。" : "当前没有笔记。选中正文文字后点「添加笔记」。"}
               </p>
             ) : null}
-            {truncated && !focusGroup ? <p className="public-notes-empty">笔记较多，仅显示最近 1000 条。</p> : null}
+            {truncated && !focusGroup ? <p className="public-notes-empty">部分笔记尚未加载完成，请刷新后重试。</p> : null}
             <ul className="public-notes-list">{visibleNotes.map(renderNote)}</ul>
             {!focusGroup && groups.otherVersions.length > 0 ? (
               <details className="public-notes-versions">

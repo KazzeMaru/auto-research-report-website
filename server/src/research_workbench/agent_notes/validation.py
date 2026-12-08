@@ -37,6 +37,7 @@ MESSAGES = {
     "replay_detected": "Nonce has already been used.",
     "idempotency_conflict": "Idempotency key has different request content.",
     "version_conflict": "Version has different note content.",
+    "note_limit_reached": "Maximum 1000 active notes reached. Delete a note before creating another.",
     "source_deleted": "Source was permanently deleted.",
     "report_archived": "Archived reports only accept note text without a highlight.",
     "cursor_expired": "Cursor is unavailable or expired.",

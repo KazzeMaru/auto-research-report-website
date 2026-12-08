@@ -81,7 +81,7 @@ it("account changes discard the previous selection before the next workspace ope
 it("private result navigation opens the reader route and closes the floating workspace", async () => {
   render(tree()); fireEvent.click(screen.getByRole("button", { name: "送入" }));
   await screen.findByText("工作台选文：只在本地的选文");
-  act(() => fixture.mounts.mock.lastCall?.[0].onNavigate("/research?view=agent&job=report-1&section=%2Fsections%2F0"));
+  act(() => fixture.mounts.mock.lastCall?.[0].onNavigate("/research?view=reports&job=report-1&section=%2Fsections%2F0"));
   expect(screen.queryByRole("dialog", { name: "小马 AI 检索" })).toBeNull();
 });
 it("static public mode does not mount or promise a backend assistant", () => {
@@ -108,4 +108,15 @@ it("refreshes floating credentials without cancelling requests and forwards auth
   expect(api.getSessionOwner()).toBe("");
   expect(cancel).toHaveBeenCalled();
   expect(screen.queryByRole("dialog", { name: "小马 AI 检索" })).toBeNull();
+});
+
+
+it("opens the supported full workspace route and retains the active session", async () => {
+  render(tree()); fireEvent.click(screen.getByRole("button", {name:"送入"}));
+  await screen.findByText("工作台选文：只在本地的选文");
+  expect(screen.getByRole("link",{name:"完整工作台"}).getAttribute("href")).toBe("/research");
+  act(()=>fixture.mounts.mock.lastCall?.[0].onNavigate("/research?session=one-session"));
+  expect(screen.getByRole("link",{name:"完整工作台"}).getAttribute("href")).toBe("/research?session=one-session");
+  fireEvent.click(screen.getByRole("link",{name:"完整工作台"}));
+  expect(screen.queryByRole("dialog",{name:"小马 AI 检索"})).toBeNull();
 });
