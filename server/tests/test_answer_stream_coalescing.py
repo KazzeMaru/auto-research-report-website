@@ -5,6 +5,7 @@ import json
 
 import httpx
 import test_agent_runtime_and_sse as runtime
+
 from research_workbench.agent_runtime.answer_llm import (
     AnswerLLMConfig,
     OpenAICompatibleAnswerLLMClient,
@@ -97,6 +98,59 @@ def test_terminal_unknown_usage_releases_execution_not_financial_liability(env):
             next_row = runtime.reserve(env)
             assert next_row["turn_id"] != row["turn_id"]
             assert env.control.site_budget.summary()["used"]["cost_nusd"] == 0
+            await service.aclose()
+
+    asyncio.run(run())
+
+
+def test_reasoning_only_answer_fails_without_losing_settled_usage(env):
+    chunks = [
+        {"choices": [{"delta": {"reasoning_content": "private reasoning"}}]},
+        {"choices": [{"delta": {}, "finish_reason": "length"}]},
+        {
+            "choices": [],
+            "usage": {
+                "prompt_tokens": 10,
+                "completion_tokens": 2048,
+                "opencode": {"billing_source": "go-plus", "list_cost": "0.001"},
+            },
+        },
+    ]
+    wire = "".join("data: " + json.dumps(c) + "\n\n" for c in chunks) + "data: [DONE]\n\n"
+    requests = []
+
+    def supplier(request):
+        payload = json.loads(request.content)
+        assert payload["reasoning_effort"] == "low"
+        assert "response_format" not in payload
+        requests.append(request)
+        return httpx.Response(200, content=wire, headers={"content-type": "text/event-stream"})
+
+    async def run():
+        async with OpenAICompatibleAnswerLLMClient(
+            AnswerLLMConfig(api_key="test", model="glm-5.3"),
+            transport=httpx.MockTransport(supplier),
+        ) as client:
+            service = runtime.service(env, answer_generator=build_answer_generator(client))
+            row = runtime.reserve(env)
+            state = service.state(runtime.OWNER, row["turn_id"])
+            handle = await service.streams.connect(
+                state, auth_session_hash=runtime.fingerprint(env.tokens[runtime.OWNER])
+            )
+            events = runtime.frames(await runtime.consume(handle))
+            assert events[-1]["payload"]["status"] == "failed"
+            assert len(requests) == 1
+            assert "private reasoning" not in json.dumps(events)
+            with env.control.connection() as db:
+                call = db.execute(
+                    "SELECT * FROM wb_agent_calls WHERE turn_id=?", (row["turn_id"],)
+                ).fetchone()
+                assert call["state"] == "completed" and call["cost_nusd"] == 1000000
+            with env.kb.connection(runtime.OWNER) as db:
+                assert not db.execute(
+                    "SELECT 1 FROM agent_messages WHERE turn_id=? AND role='assistant'",
+                    (row["turn_id"],),
+                ).fetchone()
             await service.aclose()
 
     asyncio.run(run())

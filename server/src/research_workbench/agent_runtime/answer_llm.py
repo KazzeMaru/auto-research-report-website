@@ -275,9 +275,10 @@ class OpenAICompatibleAnswerLLMClient:
         )
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
-            if self.config.model == "glm-5.3":
-                # This model requires thinking; bounded extraction uses low effort.
-                payload["reasoning_effort"] = "low"
+        if self.config.model == "glm-5.3":
+            # Thinking shares the output cap with the visible answer. Bound it
+            # for normal answers and routing as well as JSON extraction.
+            payload["reasoning_effort"] = "low"
         if self.config.include_usage:
             payload["stream_options"] = {"include_usage": True}
         try:
@@ -752,6 +753,16 @@ def build_answer_generator(client, *, allow_fallback=True):
                     buffered = ""
                     # Exclude the consumer's disk-write time from the flush timer.
                     last_flush = time.monotonic()
+            if buffered:
+                await context.checkpoint()
+                service.verify_sources(state, state.source_ids)
+                emitted = True
+                yield {"text": buffered}
+            if not emitted:
+                # Authoritative usage above remains settled. An empty provider
+                # answer is not a successful user turn, and must not be retried
+                # implicitly or replaced by an invented answer.
+                raise fail("provider_unavailable")
             yield {"citations": list(evidence.citations)}
         except asyncio.CancelledError:
             if not send_admitted:
