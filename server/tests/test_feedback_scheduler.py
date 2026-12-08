@@ -10,6 +10,10 @@ from types import SimpleNamespace
 import httpx
 import pytest
 import test_agent_runtime_and_sse as runtime_fixtures
+from test_feedback_ai_cycle import rows, supplier
+from test_feedback_cycle import START, cycle_world  # noqa: F401
+from test_public_content_source import sealed  # noqa: F401
+
 from research_workbench.agent_runtime.answer_llm import (
     AnswerLLMConfig,
     OpenAICompatibleAnswerLLMClient,
@@ -19,9 +23,6 @@ from research_workbench.config import FeedbackCycleConfig, WorkbenchConfig
 from research_workbench.feedback_ai import FeedbackAI
 from research_workbench.feedback_scheduler import FeedbackScheduler
 from research_workbench.site_budget import SiteBudget
-from test_feedback_ai_cycle import rows, supplier
-from test_feedback_cycle import START, cycle_world  # noqa: F401
-from test_public_content_source import sealed  # noqa: F401
 
 env = runtime_fixtures.env
 OWNER = runtime_fixtures.OWNER

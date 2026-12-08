@@ -30,6 +30,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..agent_storage.control_schema import _verify_pat_secret
 from ..agent_storage.note_lifecycle import changes_since, install_catalog_tracking, owner_revision
+from ..agent_storage.note_quota import active_note_count
 from ..agent_storage.note_sync import (
     EXPIRY_MIGRATION,
     EXPORT_FILTER_FIELDS,
@@ -1842,9 +1843,7 @@ class NotesService:
                     "nextCursor": checkpoint,
                     "hasMore": has_more,
                 }
-            total = db.execute(
-                "SELECT count(*) FROM highlight_notes WHERE deleted_at IS NULL"
-            ).fetchone()[0]
+            total = active_note_count(db)
             return {
                 "quota": {
                     "used": total,

@@ -3,12 +3,13 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from test_public_content_source import sealed  # noqa: F401
+
 from research_workbench import feedback_store
 from research_workbench.feedback_batches import BatchSourceError
 from research_workbench.feedback_cycle import FeedbackSchedule, collect_due, main
 from research_workbench.feedback_store import FeedbackError, FeedbackStore
 from research_workbench.public_content_source import SourceResolutionError
-from test_public_content_source import sealed  # noqa: F401
 
 START = datetime(2026, 12, 7, 3, tzinfo=timezone(timedelta(hours=8)))
 

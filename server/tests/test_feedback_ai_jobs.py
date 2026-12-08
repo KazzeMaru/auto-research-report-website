@@ -7,17 +7,18 @@ from functools import partial
 import pytest
 import test_notes_memory_and_rbac_api as harness
 import test_phase2b_fault_matrix_e2e as matrix
+from test_feedback_ai import feedback_env, save_advice  # noqa: F401
+from test_phase2b_fault_matrix_e2e import templates, worlds  # noqa: F401
+from test_public_content_source import sealed  # noqa: F401
+from test_site_budget import control  # noqa: F401
+from test_static_cache_and_live_reports import web_build
+
 from research_workbench import feedback_ai_jobs as jobs
 from research_workbench.feedback_ai import FeedbackAI
 from research_workbench.feedback_ai_cycle import claim, job_key, queue_due
 from research_workbench.feedback_cycle import FeedbackSchedule
 from research_workbench.feedback_store import FeedbackError
 from research_workbench.site_budget import SiteBudget
-from test_feedback_ai import feedback_env, save_advice  # noqa: F401
-from test_phase2b_fault_matrix_e2e import templates, worlds  # noqa: F401
-from test_public_content_source import sealed  # noqa: F401
-from test_site_budget import control  # noqa: F401
-from test_static_cache_and_live_reports import web_build
 
 
 def collect(store, actor="reviewer"):
@@ -310,6 +311,7 @@ def test_uncertain_model_charge_remains_reserved_after_reconcile(feedback_env):
     import asyncio
 
     import httpx
+
     from research_workbench.agent_runtime.answer_llm import (
         AnswerLLMConfig,
         AnswerLLMError,

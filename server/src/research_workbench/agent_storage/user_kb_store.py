@@ -23,6 +23,7 @@ from uuid import UUID, uuid4
 from ..runtime import open_private_directory
 from .control_schema import _ControlPathGuard, _proc_fd_available
 from .history_refs import history_message
+from .note_quota import QUOTA_KEY, active_note_count, install_note_quota
 from .note_sync import (
     EXPIRY_MIGRATION,
     EXPORT_READ_INDEXES,
@@ -710,6 +711,7 @@ class UserKBConnectionPool:
                         "@notes-v1:migration:wire-fts-v2",
                         "@notes-v1:migration:repair-tracking-v1",
                         EXPIRY_MIGRATION,
+                        QUOTA_KEY,
                     )
                     if exists:
                         _check_owner(db, owner)
@@ -721,7 +723,7 @@ class UserKBConnectionPool:
                             "SELECT 1 FROM sqlite_master WHERE name='agent_memory_schema'"
                         ).fetchone()
                         and db.execute(
-                            "SELECT count(*) FROM note_sync_cursors WHERE source_app IN (?,?,?)",
+                            "SELECT count(*) FROM note_sync_cursors WHERE source_app IN (?,?,?,?)",
                             migrations,
                         ).fetchone()[0]
                         == len(migrations)
@@ -769,6 +771,7 @@ class UserKBConnectionPool:
 
                                 install_schema(db)
                                 install_session_titles(db)
+                                install_note_quota(db)
                                 db.commit()
                             except BaseException:
                                 db.rollback()
@@ -1957,9 +1960,7 @@ class UserKBStore:
                     )
             # The owner-local writer transaction serializes create/import/sync.
             # Existing notes and idempotent retries never consume another slot.
-            if not old and db.execute(
-                "SELECT count(*) FROM highlight_notes WHERE deleted_at IS NULL"
-            ).fetchone()[0] >= MAX_ACTIVE_NOTES:
+            if not old and active_note_count(db) >= MAX_ACTIVE_NOTES:
                 raise NoteLimitError("Active note limit reached")
             note_id = note_id or str(uuid4())
             db.execute(

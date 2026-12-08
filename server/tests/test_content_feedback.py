@@ -541,7 +541,12 @@ def test_concurrent_freezes_and_v2_upgrade_preserve_existing_feedback(tmp_path, 
     fid = store.create("owner", "key", target, "😀", "helpful", None, "", resolver)["id"]
     # Reconstruct a pre-batch v2 database, including its real recovery cursor and receipt.
     with store.transaction(write=True) as db:
-        for table in ["feedback_batch_members", "feedback_batches", "feedback_routes"]:
+        for table in [
+            "feedback_improvements",
+            "feedback_batch_members",
+            "feedback_batches",
+            "feedback_routes",
+        ]:
             db.execute("DROP TABLE " + table)
         db.execute("PRAGMA user_version=2")
     store = FeedbackStore(tmp_path)

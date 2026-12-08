@@ -8,6 +8,11 @@ from datetime import timedelta
 
 import httpx
 import pytest
+from test_feedback_ai import advice, response
+from test_feedback_cycle import START, cycle_world  # noqa: F401
+from test_public_content_source import sealed  # noqa: F401
+from test_site_budget import control  # noqa: F401
+
 from research_workbench.agent_runtime.answer_llm import (
     AnswerLLMConfig,
     OpenAICompatibleAnswerLLMClient,
@@ -16,10 +21,6 @@ from research_workbench.feedback_ai import FeedbackAI
 from research_workbench.feedback_ai_cycle import claim, queue_due, run_due
 from research_workbench.feedback_store import FeedbackError, FeedbackStore
 from research_workbench.site_budget import SiteBudget, SiteBudgetConfig
-from test_feedback_ai import advice, response
-from test_feedback_cycle import START, cycle_world  # noqa: F401
-from test_public_content_source import sealed  # noqa: F401
-from test_site_budget import control  # noqa: F401
 
 
 def rows(store):

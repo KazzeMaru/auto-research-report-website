@@ -5,9 +5,10 @@ import json
 import os
 
 import pytest
+from test_website_runner import private_configuration  # noqa: F401
+
 from research_workbench import runner
 from research_workbench.config import WorkbenchConfig
-from test_website_runner import private_configuration  # noqa: F401
 
 
 @pytest.mark.parametrize("days", ["7", "14"])

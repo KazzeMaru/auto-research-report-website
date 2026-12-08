@@ -2,6 +2,7 @@ import json
 
 import pytest
 import test_agent_runtime_and_sse as harness
+
 from research_workbench.agent_runtime.sse import REPLAY_SECONDS
 
 env = harness.env

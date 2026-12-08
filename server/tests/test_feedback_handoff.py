@@ -9,12 +9,13 @@ from uuid import uuid4
 import pytest
 import test_notes_memory_and_rbac_api as harness
 import test_phase2b_fault_matrix_e2e as matrix
-from research_workbench.feedback_handoff import build
-from research_workbench.feedback_store import FeedbackError
 from test_feedback_cycle import cycle_world  # noqa: F401
 from test_phase2b_fault_matrix_e2e import templates, worlds  # noqa: F401
 from test_public_content_source import sealed  # noqa: F401
 from test_static_cache_and_live_reports import web_build
+
+from research_workbench.feedback_handoff import build
+from research_workbench.feedback_store import FeedbackError
 
 BASELINE = "461d5de22cb165a2fbae4c67340d89ee08af3d2e"
 

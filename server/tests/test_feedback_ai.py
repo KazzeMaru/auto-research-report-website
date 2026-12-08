@@ -9,6 +9,11 @@ import httpx
 import pytest
 import test_notes_memory_and_rbac_api as harness
 import test_phase2b_fault_matrix_e2e as matrix
+from test_phase2b_fault_matrix_e2e import templates, worlds  # noqa: F401
+from test_public_content_source import sealed  # noqa: F401
+from test_site_budget import control  # noqa: F401
+from test_static_cache_and_live_reports import web_build
+
 from research_workbench.agent_runtime.answer_llm import (
     AnswerLLMConfig,
     AnswerLLMError,
@@ -17,10 +22,6 @@ from research_workbench.agent_runtime.answer_llm import (
 from research_workbench.feedback_ai import FeedbackAI
 from research_workbench.feedback_store import FeedbackError, FeedbackStore
 from research_workbench.site_budget import SiteBudget, SiteBudgetConfig, SiteBudgetError
-from test_phase2b_fault_matrix_e2e import templates, worlds  # noqa: F401
-from test_public_content_source import sealed  # noqa: F401
-from test_site_budget import control  # noqa: F401
-from test_static_cache_and_live_reports import web_build
 
 
 def response(value):

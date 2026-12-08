@@ -71,6 +71,7 @@ def test_quota_signed_batch_and_legacy_preservation(api):
 
 def test_pull_limit_does_not_advance_cursor_or_drop_page(api):
     import pytest
+
     from research_workbench.agent_notes import IntegrationPrincipal, NotesError, NotesService
 
     seed(api, 1000)
@@ -96,3 +97,58 @@ def test_pull_limit_does_not_advance_cursor_or_drop_page(api):
     assert api.delete("original", 2).status_code == 200
     assert service.apply_pull_page(integration, OWNER, page)["events_applied"] == 1
     assert service.read_pull_state(OWNER, harness.INTEGRATION)["cursor"] == "next"
+
+
+def test_quota_migration_legacy_tombstones_and_reopen(api):
+    from research_workbench.agent_storage.note_quota import QUOTA_KEY, active_note_count
+    from research_workbench.agent_storage.user_kb_store import UserKBStore
+
+    seed(api, 1002)
+    with api.kb.transaction(OWNER) as db:
+        # The quota seed shares one source across synthetic legacy rows. Mark a
+        # tombstone directly: HTTP deletion also revokes that shared source and
+        # correctly scrubs every clone on reopen, which is not this migration test.
+        db.execute("UPDATE highlight_notes SET deleted_at=1 WHERE external_note_id='original'")
+        # Reconstruct the previous schema, preserving active/tombstone rows.
+        for name in ("insert", "update", "delete"):
+            db.execute("DROP TRIGGER notes_quota_" + name)
+        db.execute("DELETE FROM note_sync_cursors WHERE source_app=?", (QUOTA_KEY,))
+    restored = UserKBStore(api.kb.data_dir)
+    try:
+        with restored.connection(OWNER) as db:
+            assert active_note_count(db) == 1001
+        # An already migrated owner can reopen while another writer is active.
+        reopened = UserKBStore(api.kb.data_dir)
+        try:
+            with restored.transaction(OWNER):
+                with reopened.connection(OWNER) as db:
+                    assert active_note_count(db) == 1001
+        finally:
+            reopened.pool.close_all()
+    finally:
+        restored.pool.close_all()
+    assert api.put(note_event("over-after-upgrade")).status_code == 409
+
+
+def test_quota_transactional_soft_delete_restore_hard_delete_and_rollback(api):
+    import pytest
+
+    from research_workbench.agent_storage.note_quota import active_note_count
+
+    seed(api, 3)
+    with pytest.raises(RuntimeError, match="rollback"):
+        with api.kb.transaction(OWNER) as db:
+            db.execute("UPDATE highlight_notes SET deleted_at=1")
+            assert active_note_count(db) == 0
+            raise RuntimeError("rollback")
+    with api.kb.transaction(OWNER) as db:
+        assert active_note_count(db) == 3
+        db.execute("UPDATE highlight_notes SET deleted_at=1 WHERE external_note_id='original'")
+        assert active_note_count(db) == 2
+        db.execute("UPDATE highlight_notes SET deleted_at=NULL WHERE external_note_id='original'")
+        assert active_note_count(db) == 3
+        db.execute("UPDATE highlight_notes SET deleted_at=1 WHERE external_note_id='original'")
+        db.execute("DELETE FROM highlight_notes WHERE external_note_id='original'")
+        assert active_note_count(db) == 2
+        db.execute("DELETE FROM highlight_notes")
+        assert active_note_count(db) == 0

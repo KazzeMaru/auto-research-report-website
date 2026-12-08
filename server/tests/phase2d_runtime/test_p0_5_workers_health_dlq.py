@@ -11,6 +11,7 @@ from types import ModuleType
 from uuid import uuid4
 
 import pytest
+
 from research_workbench.agent_runtime import workers
 from research_workbench.agent_runtime.workers import ColdRetentionScheduler, seed_default_quotas
 from research_workbench.agent_skills import AgentOutboxWorker
