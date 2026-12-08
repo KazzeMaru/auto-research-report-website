@@ -1,0 +1,50 @@
+# 周/双周反馈采集：本地候选
+
+本算子只把审核员已采纳、已归入正文改进类别、原文仍有效的反馈冻结成已有批次。它不替代未审核反馈的合理性判断，不调用模型、不修改审核决定、不发布内容。AI分析、候选生成、独立评测及审批发布仍需后续接通，不能把“批次已冻结”显示成“内容已优化”。
+
+## 复用与调度边界
+
+复用 `FeedbackStore`、`feedback_batches`、质量库现有批次成员、撤销日志、原文解析与事务；不新增业务数据库，不复制全文，不另造批次API。每次最多冻结10批，每批最多50条，可配置1—20批。返回 `more_possible` 时调用方应再次运行，不能宣称完整收集。正常返回 `drained` 只表示本次截止时间内已审核待入批集合为空，不表示整个网站没有未审核反馈。
+
+`first_due` 必须包含时区，作为首个低峰采集时刻；`interval_days` 仅7或14。时刻转为UTC后按固定天数计算，夏令时地区若需固定当地钟点须由后续调度层处理。边界按审核决定时间严格早于截止时刻（`< cutoff`）；恰好截止时才完成审核的材料进入下一周期。首次运行也收集先前未入批的已采纳材料；漏跑后按最近到期时刻收集积压，不静默丢弃旧材料。
+
+新批次ID由计划身份、截止时刻及固定(id, revision, decision)集合确定。源校验在锁外执行，提交时复用SQLite `BEGIN IMMEDIATE`，重新比较待入批集合。并发同批会复用既有批次；人工审核/撤回/冻结改变集合时以409冲突退出，下次重新读取。已有批次成员是持久化消费断点，崩溃后不重复入批，也无需保存不安全的offset。运行回执只输出状态、截止时刻、批次ID，不输出用户私密说明。
+
+没有材料时不创建空批次。原文失效或完整性异常时失败，不将材料误算为已处理。后续使用任何批次仍需调用 `read_batch` 重新核验有效性；周期采集不绕过现有撤销恢复机制。
+
+## 运维入口
+
+由有权管理本机质量库的运维人员显式执行，不作为未授权HTTP接口开放。配置文件保持在仓库外，使用已有真实数据目录、撤销日志位置和封存网页产物路径。
+
+```json
+{
+  "data_dir": "/absolute/private/data",
+  "web_dir": "/absolute/sealed/website",
+  "schedule": "weekly-content-feedback",
+  "first_due": "2026-12-14T03:00:00+08:00",
+  "interval_days": 7,
+  "max_batches": 10
+}
+```
+
+如现有部署使用自定义撤销目录，添加 `revocation_dir` 并指向同一个既有目录，不能为运行方便重置撤销日志。命令拒绝未初始化的数据目录，避免拼写错误生成一个空业务库。
+
+```sh
+PYTHONPATH=server/src python -m research_workbench.feedback_cycle --config /absolute/private/feedback-cycle.json
+```
+
+本地候选未安装系统计划任务、未对8791验收业务库运行、未改变用户预览。调度器重复调用该单次算子即可按到期边界继续采集；不能把本项目每5分钟的开发自动任务误认为业务采集周期。后续需将运行回执纳入运维调度和改进任务状态，并补充受控的完整材料导出及AI分析。
+
+## 生成端现有能力及后续接入
+
+已核对生成库固定版本 `81ecaf94b49319de671d087f510daa228c5d107e`：
+
+- [contracts/improvement.py](https://github.com/intellistream/auto-research-report/blob/81ecaf94b49319de671d087f510daa228c5d107e/src/sage_vllm_daily/contracts/improvement.py) 已有 `FeedbackBatch`、`ChangeCandidate`、`EvaluationInput/Result`、`PromotionInput/Decision`；提升要求独立holdout和基线/候选版本一致，复用这些契约而非重建一套字段。该模块明确只定义外环契约，不能当作自动评测发布已经实现。
+- [assemble_current_guidance.py](https://github.com/intellistream/auto-research-report/blob/81ecaf94b49319de671d087f510daa228c5d107e/deploy/daily-report/assemble_current_guidance.py) 可将核对指导绑定到精确任务ID，保留原客户端、缓存、预算及发布完整性检查。只能接入已审核、证据支持的指导，不能将原始用户反馈拼入system消息自动执行。
+- [evaluate_section_feedback.py](https://github.com/intellistream/auto-research-report/blob/81ecaf94b49319de671d087f510daa228c5d107e/scripts/evaluate_section_feedback.py) 已有冻结基线/候选及输入、评分标签隔离、模型请求节流、成本与保持性测量等做法。其固定用例不是通用反馈执行器，需经适配并独立验收后复用。
+
+后续顺序：受权导出批次当前有效原文/反馈材料及哈希 → 有预算的结构化AI合理性/成本评估 → 映射既有ChangeCandidate与生成任务 → 独立holdout → 人工批准 → 受控发布/回滚及本人可见结果回执。未审核反馈的周期收集/AI预判仍需独立接通，不能因当前算子只收已采纳材料而丢失该需求。
+
+## 验证
+
+`server/tests/test_feedback_cycle.py` 覆盖周/双周边界、时区、漏跑、未到期/无材料、审核时间截断、未审核排除、50条有界分批、重启及手工冻结交叉、并发去重、来源失效、校验期间撤回和真实封存资料CLI重试。已有 `test_content_feedback.py` 同时回归人工API及撤销恢复。

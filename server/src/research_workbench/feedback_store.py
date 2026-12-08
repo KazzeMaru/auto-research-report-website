@@ -6,7 +6,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from . import feedback_batches as batches
 from . import feedback_recovery as recovery
@@ -304,6 +304,26 @@ class FeedbackStore:
         with self.transaction(write=True) as db:
             if not batches.exists(db, batch):
                 if batches.pending(db) != rows:
+                    raise FeedbackError(409, "feedback_conflict")
+                batches.freeze(db, batch, timestamp(), rows)
+        return {"id": batch}
+
+    def freeze_cycle_batch(self, schedule, before, resolver):
+        """Freeze one reviewed page; existing membership is the durable checkpoint."""
+        with self.transaction() as db:
+            rows = batches.pending(db, before=before)
+        if not rows:
+            return None
+        identities = [(r["id"], r["revision"], r["decision"]) for r in rows]
+        batch = str(uuid5(NAMESPACE_URL, "feedback-cycle:v1:" + encoded([schedule, before, identities])))
+        for row in rows:
+            try:
+                batches.verify(json.loads(row["snapshot"]), resolver)
+            except SourceResolutionError as exc:
+                raise batches.BatchSourceError(row["id"], exc.code) from None
+        with self.transaction(write=True) as db:
+            if not batches.exists(db, batch):
+                if batches.pending(db, before=before) != rows:
                     raise FeedbackError(409, "feedback_conflict")
                 batches.freeze(db, batch, timestamp(), rows)
         return {"id": batch}
